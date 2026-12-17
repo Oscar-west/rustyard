@@ -1,0 +1,6 @@
+name = "ZeroClaw"
+repository = "https://github.com/zeroclaw-labs/zeroclaw"
+alternatives_to = [
+  { name = "OpenClaw", relation = "partial", notes = "A self-hosted personal AI assistant runtime in the same space; channels, plugins and skills differ." },
+]
+category = "productivity"

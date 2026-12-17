@@ -1,0 +1,6 @@
+name = "XIU"
+repository = "https://github.com/harlanc/xiu"
+alternatives_to = [
+  { name = "nginx", relation = "partial", notes = "A live media server (RTMP, RTSP, WebRTC, HLS, HTTP-FLV, SRT); replaces nginx only where it is used with the RTMP module." },
+]
+category = "server"

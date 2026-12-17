@@ -1,0 +1,17 @@
+name = "Ludusavi"
+repository = "https://github.com/mtkennerly/ludusavi"
+alternatives_to = [
+  { name = "GameSave Manager", relation = "partial", notes = "Backs up and restores PC game saves using a community manifest; it also has a CLI. Steam Cloud still syncs saves automatically for supported games." },
+]
+category = "system"
+gui = true
+
+[install.macos]
+type = "tar.gz"
+asset_pattern = "ludusavi-v*-mac.tar.gz"
+arches = ["aarch64"]
+
+[install.linux]
+type = "tar.gz"
+asset_pattern = "ludusavi-v*-linux.tar.gz"
+arches = ["x86_64"]

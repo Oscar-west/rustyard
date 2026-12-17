@@ -1,0 +1,12 @@
+name = "LACT"
+repository = "https://github.com/ilya-zlobintsev/LACT"
+category = "system"
+gui = true
+
+[packages]
+flatpak = "io.github.ilya_zlobintsev.LACT"
+
+[install.linux]
+type = "deb"
+asset_pattern = "lact-?.*.amd64.ubuntu-2404.deb"
+arches = ["x86_64"]

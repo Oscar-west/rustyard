@@ -1,0 +1,8 @@
+name = "youki"
+repository = "https://github.com/youki-dev/youki"
+alternatives_to = ["runc", "crun"]
+category = "system"
+
+[install.linux]
+type = "tar.gz"
+asset_pattern = "youki-*-musl.tar.gz"
