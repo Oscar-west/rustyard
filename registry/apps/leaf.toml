@@ -1,0 +1,6 @@
+name = "leaf"
+repository = "https://github.com/RivoLink/leaf"
+alternatives_to = [
+  { name = "Glow", relation = "partial", notes = "Previews Markdown in the terminal with a navigable, GUI-like layout. It does not browse or stash documents like Glow." },
+]
+category = "terminal"

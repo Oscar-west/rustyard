@@ -1,0 +1,6 @@
+name = "telemt"
+repository = "https://github.com/telemt/telemt"
+alternatives_to = [
+  { name = "MTProxy", relation = "direct", notes = "A Telegram MTProto proxy server, like Telegram's own MTProxy. Linux builds only." },
+]
+category = "server"

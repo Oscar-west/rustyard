@@ -1,0 +1,7 @@
+name = "Muxy"
+repository = "https://github.com/muxy-app/muxy"
+alternatives_to = [
+  { name = "tmux", relation = "partial", notes = "Background and remote sessions with split panes, as a desktop app plus a TUI. It is its own tool, not a tmux front end." },
+]
+category = "terminal"
+gui = true

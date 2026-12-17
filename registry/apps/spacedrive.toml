@@ -1,0 +1,19 @@
+name = "Spacedrive"
+repository = "https://github.com/spacedriveapp/spacedrive"
+alternatives_to = [
+  { name = "File Explorer", relation = "partial", notes = "A file manager that indexes files across devices and drives into one library. The last release was in March 2025." },
+]
+category = "productivity"
+gui = true
+
+[install.windows]
+type = "msi"
+asset_pattern = "Spacedrive-windows-*.msi"
+
+[install.macos]
+type = "dmg"
+asset_pattern = "Spacedrive-darwin-*.dmg"
+
+[install.linux]
+type = "deb"
+asset_pattern = "Spacedrive-linux-*.deb"

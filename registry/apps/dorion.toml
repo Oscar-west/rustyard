@@ -1,0 +1,11 @@
+name = "Dorion"
+repository = "https://github.com/SpikeHD/Dorion"
+alternatives_to = [
+  { name = "Discord", relation = "partial", notes = "A smaller client around Discord's web app, with themes and plugins. Client modifications are against Discord's terms of service." },
+]
+category = "productivity"
+gui = true
+
+[install.linux]
+type = "tar.gz"
+asset_pattern = "Dorion_*_portable.tar.gz"

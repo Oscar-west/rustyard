@@ -1,0 +1,6 @@
+name = "Imageflow"
+repository = "https://github.com/imazen/imageflow"
+alternatives_to = [
+  { name = "ImageMagick", relation = "partial", notes = "Focused on fast, safe resizing and encoding for the web, from a command-line tool or an HTTP server. ImageMagick handles far more formats and operations." },
+]
+category = "server"

@@ -1,0 +1,7 @@
+name = "BrowserOS"
+repository = "https://github.com/browseros-ai/BrowserOS"
+alternatives_to = [
+  { name = "chrome", relation = "partial", notes = "A Chromium-based browser with a built-in AI agent that can act on pages, using local or your own API-key models. Google account sync and some Google services work differently than in Chrome." },
+]
+category = "productivity"
+gui = true

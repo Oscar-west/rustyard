@@ -1,0 +1,19 @@
+name = "Hex"
+repository = "https://github.com/anomalyco/hex"
+alternatives_to = [
+  { name = "wispr-flow", relation = "partial", notes = "Hold a key, speak, and the text is pasted, with transcription on your device. After the first model download nothing leaves your machine." },
+]
+category = "productivity"
+gui = true
+
+[install.windows]
+type = "exe"
+asset_pattern = "hex-setup-*-windows-*.exe"
+
+[install.macos]
+type = "dmg"
+asset_pattern = "hex-*-macos-*.dmg"
+
+[install.linux]
+type = "deb"
+asset_pattern = "hex-*-linux-*.deb"
