@@ -1,8 +1,0 @@
-name = "NyaTerm"
-repository = "https://github.com/nyakang/nyaterm"
-alternatives_to = [
-  { name = "Termius", relation = "partial", notes = "SSH, SFTP, Telnet, serial, RDP and VNC in one desktop client, with encrypted sync." },
-  { name = "mremoteng", relation = "partial", notes = "Covers SSH, RDP and VNC connections, and runs on macOS and Linux as well as Windows." },
-]
-category = "terminal"
-gui = true
