@@ -1,7 +1,0 @@
-name = "Pebrel"
-repository = "https://github.com/Kuddev/pebrel"
-alternatives_to = [
-  { name = "terminal", relation = "partial", notes = "A GPU-accelerated terminal with an SSH workspace; macOS and Linux builds are marked preview." },
-]
-category = "terminal"
-gui = true

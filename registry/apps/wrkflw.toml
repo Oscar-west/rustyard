@@ -1,6 +1,0 @@
-name = "wrkflw"
-repository = "https://github.com/bahdotsh/wrkflw"
-alternatives_to = [
-  { name = "act", relation = "partial", notes = "Validates and runs GitHub Actions workflows locally with a TUI; feature coverage differs from act." },
-]
-category = "development"

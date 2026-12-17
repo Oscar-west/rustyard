@@ -1,8 +1,0 @@
-name = "Windhawk"
-repository = "https://github.com/ramensoftware/windhawk"
-category = "system"
-gui = true
-
-[install.windows]
-type = "exe"
-asset_pattern = "windhawk_setup.exe"

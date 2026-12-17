@@ -1,6 +1,0 @@
-name = "Nixpacks"
-repository = "https://github.com/railwayapp/nixpacks"
-alternatives_to = [
-  { name = "Cloud Native Buildpacks", relation = "partial", notes = "Builds an OCI image from app source using Nix packages; needs Docker." },
-]
-category = "development"

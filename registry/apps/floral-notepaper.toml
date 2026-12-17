@@ -1,7 +1,0 @@
-name = "Floral Notepaper"
-repository = "https://github.com/Achilng/floral-notepaper"
-alternatives_to = [
-  { name = "Sticky Notes", relation = "partial", notes = "Desktop sticky notes with Markdown editing and preview; it does not sync with a Microsoft account." },
-]
-category = "productivity"
-gui = true

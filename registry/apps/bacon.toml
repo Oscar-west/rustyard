@@ -1,6 +1,0 @@
-name = "bacon"
-repository = "https://github.com/Canop/bacon"
-alternatives_to = [
-  { name = "cargo-watch", relation = "partial", notes = "Re-runs cargo check, test or clippy on change and shows the results in a TUI; it is Rust-focused." },
-]
-category = "development"

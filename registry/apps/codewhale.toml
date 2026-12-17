@@ -1,7 +1,0 @@
-name = "Codewhale"
-repository = "https://github.com/codewhale-hq/Codewhale"
-alternatives_to = [
-  { name = "claude-code", relation = "partial", notes = "A terminal coding agent that works with any model provider; it is not tied to one vendor's models or subscription." },
-  { name = "codex-cli", relation = "partial", notes = "Similar terminal agent workflow; model choice, plugins and sandboxing differ." },
-]
-category = "development"

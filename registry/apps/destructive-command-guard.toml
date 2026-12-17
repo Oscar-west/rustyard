@@ -1,4 +1,0 @@
-name = "destructive_command_guard"
-repository = "https://github.com/Dicklesworthstone/destructive_command_guard"
-category = "development"
-binaries = ["dcg"]
