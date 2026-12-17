@@ -1,0 +1,6 @@
+name = "rmpc"
+repository = "https://github.com/mierak/rmpc"
+category = "terminal"
+alternatives_to = [
+  { name = "ncmpcpp", relation = "partial", notes = "Another terminal MPD client, with album art through terminal image protocols; needs an MPD server." },
+]

@@ -1,0 +1,10 @@
+name = "Firecracker"
+repository = "https://github.com/firecracker-microvm/firecracker"
+category = "system"
+alternatives_to = [
+  { name = "qemu", relation = "partial", notes = "A minimal KVM-based virtual machine monitor for Linux microVMs; it emulates only a few devices and runs no desktop guests or other host OSes." },
+]
+
+[install.linux]
+type = "tar.gz"
+asset_pattern = "firecracker-v*-*.tgz"

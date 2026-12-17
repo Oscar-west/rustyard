@@ -1,0 +1,7 @@
+name = "Frpc-Desktop"
+repository = "https://github.com/luckjiawei/frpc-desktop"
+category = "system"
+alternatives_to = [
+  { name = "ngrok", relation = "partial", notes = "A desktop client for frp tunnels; you need your own frp server, where ngrok is a hosted service." },
+]
+gui = true

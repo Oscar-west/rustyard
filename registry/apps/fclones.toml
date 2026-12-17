@@ -1,0 +1,4 @@
+name = "fclones"
+repository = "https://github.com/pkolaczk/fclones"
+category = "terminal"
+alternatives_to = ["fdupes"]

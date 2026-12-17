@@ -1,0 +1,16 @@
+name = "Codeg"
+repository = "https://github.com/spacering-net/codeg"
+category = "development"
+gui = true
+
+[install.windows]
+type = "exe"
+asset_pattern = "codeg_*-setup.exe"
+
+[install.macos]
+type = "dmg"
+asset_pattern = "codeg_*.dmg"
+
+[install.linux]
+type = "deb"
+asset_pattern = "codeg_*.deb"
