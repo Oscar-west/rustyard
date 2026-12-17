@@ -1,0 +1,14 @@
+name = "SquirrelDisk"
+repository = "https://github.com/adileo/squirreldisk"
+category = "system"
+alternatives_to = [{ name = "WinDirStat", relation = "direct" }, { name = "DaisyDisk", relation = "direct" }, "ncdu"]
+gui = true
+
+[install.macos]
+type = "dmg"
+asset_pattern = "SquirrelDisk-macOS.dmg"
+
+[install.linux]
+type = "appimage"
+asset_pattern = "SquirrelDisk-x86_64.AppImage"
+arches = ["x86_64"]

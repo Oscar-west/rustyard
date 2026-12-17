@@ -1,0 +1,5 @@
+name = "LiMusic"
+repository = "https://github.com/SimoHypers/limusic"
+category = "productivity"
+alternatives_to = [{ name = "YouTube Music", relation = "partial", notes = "An unofficial desktop client for YouTube Music, not a separate music service." }]
+gui = true

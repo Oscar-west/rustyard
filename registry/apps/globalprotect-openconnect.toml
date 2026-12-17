@@ -1,0 +1,13 @@
+name = "GlobalProtect-openconnect"
+repository = "https://github.com/yuezk/GlobalProtect-openconnect"
+category = "system"
+alternatives_to = [{ name = "GlobalProtect", relation = "direct" }]
+
+[install.macos]
+type = "dmg"
+asset_pattern = "GPConnect_*_arm64.dmg"
+arches = ["aarch64"]
+
+[install.linux]
+type = "deb"
+asset_pattern = "globalprotect-openconnect_*-1_*.deb"

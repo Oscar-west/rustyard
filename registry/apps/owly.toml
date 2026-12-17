@@ -1,0 +1,9 @@
+name = "Owly"
+repository = "https://github.com/t4t5/owly"
+category = "productivity"
+alternatives_to = [{ name = "AirDrop", relation = "partial", notes = "Linux only, and needs a Wi-Fi card that supports AWDL-style operation." }]
+
+[install.linux]
+type = "deb"
+asset_pattern = "owly_*_amd64.deb"
+arches = ["x86_64"]

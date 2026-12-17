@@ -1,0 +1,4 @@
+name = "Zeron"
+repository = "https://github.com/zeronsh/zeron"
+category = "development"
+gui = true

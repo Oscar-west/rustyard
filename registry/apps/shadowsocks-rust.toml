@@ -1,0 +1,4 @@
+name = "shadowsocks-rust"
+repository = "https://github.com/shadowsocks/shadowsocks-rust"
+category = "server"
+alternatives_to = ["shadowsocks-libev"]

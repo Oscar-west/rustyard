@@ -1,0 +1,8 @@
+name = "Zebar"
+repository = "https://github.com/glzr-io/zebar"
+category = "system"
+gui = true
+
+[install.macos]
+type = "dmg"
+asset_pattern = "zebar-*-opt3.dmg"

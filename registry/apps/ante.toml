@@ -1,0 +1,4 @@
+name = "Ante"
+repository = "https://github.com/AntigmaLabs/ante"
+category = "development"
+alternatives_to = [{ name = "Claude Code", relation = "partial", notes = "A terminal coding-agent harness that works with many model providers." }]
