@@ -1,0 +1,4 @@
+name = "simple-http-server"
+repository = "https://github.com/TheWaWaR/simple-http-server"
+category = "server"
+alternatives_to = ["http-server"]

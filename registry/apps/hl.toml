@@ -1,0 +1,9 @@
+name = "hl"
+repository = "https://github.com/pamburus/hl"
+category = "terminal"
+alternatives_to = [{ name = "less", relation = "partial", notes = "A pager and filter for JSON and logfmt logs; less pages any text." }]
+
+[install.windows]
+type = "zip"
+asset_pattern = "hl-windows.zip"
+arches = ["x86_64"]

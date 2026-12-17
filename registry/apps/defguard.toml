@@ -1,0 +1,8 @@
+name = "Defguard"
+repository = "https://github.com/DefGuard/defguard"
+category = "server"
+alternatives_to = [{ name = "tailscale", relation = "partial", notes = "A self-hosted WireGuard VPN with SSO and MFA that you run yourself; Tailscale is a hosted mesh service with NAT traversal and no server to operate." }]
+
+[install.macos]
+type = "github-release"
+asset_pattern = "defguard-*-apple-darwin*"
