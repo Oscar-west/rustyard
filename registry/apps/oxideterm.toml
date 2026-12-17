@@ -1,7 +1,0 @@
-name = "OxideTerm"
-repository = "https://github.com/AnalyseDeCircuit/oxideterm"
-category = "terminal"
-alternatives_to = [
-  { name = "Termius", relation = "partial", notes = "A local terminal and SSH client in one app; Termius adds cloud sync and mobile apps." },
-]
-gui = true

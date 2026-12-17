@@ -1,6 +1,0 @@
-name = "yek"
-repository = "https://github.com/prooflinedev/yek"
-category = "development"
-alternatives_to = [
-  { name = "repomix", relation = "partial", notes = "Packs a repository's text files into one file for LLMs; options and output format differ." },
-]

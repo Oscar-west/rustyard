@@ -1,6 +1,0 @@
-name = "bluetui"
-repository = "https://github.com/pythops/bluetui"
-category = "system"
-alternatives_to = [
-  { name = "bluetoothctl", relation = "partial", notes = "A terminal UI over BlueZ on Linux; bluetoothctl is scriptable." },
-]

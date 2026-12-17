@@ -1,6 +1,0 @@
-name = "VTracer"
-repository = "https://github.com/visioncortex/vtracer"
-category = "productivity"
-alternatives_to = [
-  { name = "potrace", relation = "partial", notes = "Converts raster images to SVG and handles colour images, where potrace traces only black and white." },
-]

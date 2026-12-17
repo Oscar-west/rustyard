@@ -1,7 +1,0 @@
-name = "netwatch"
-repository = "https://github.com/matthart1983/netwatch"
-category = "terminal"
-alternatives_to = [
-  { name = "iftop", relation = "partial", notes = "A terminal UI for traffic, connections and diagnostics in one tool." },
-  { name = "nethogs", relation = "partial", notes = "Shows connections and traffic, with more diagnostics than per-process bandwidth." },
-]

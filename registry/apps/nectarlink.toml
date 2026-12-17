@@ -1,7 +1,0 @@
-name = "Nectarlink"
-repository = "https://github.com/thtbee/nectarlink"
-category = "productivity"
-alternatives_to = [
-  { name = "KDE Connect", relation = "partial", notes = "Links an Android phone with a desktop over the local network; compare the feature lists, as KDE Connect is older and more widely packaged." },
-]
-gui = true

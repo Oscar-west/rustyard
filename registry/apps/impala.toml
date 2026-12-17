@@ -1,6 +1,0 @@
-name = "impala"
-repository = "https://github.com/pythops/impala"
-category = "system"
-alternatives_to = [
-  { name = "nmtui", relation = "partial", notes = "A terminal UI for Wi-Fi on Linux that needs iwd, not NetworkManager." },
-]
