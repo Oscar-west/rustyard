@@ -1,6 +1,0 @@
-name = "oryx"
-repository = "https://github.com/pythops/oryx"
-category = "system"
-alternatives_to = [
-  { name = "wireshark", relation = "partial", notes = "A Linux-only terminal view of live traffic with filters; it does not decode protocols in depth or read capture files." },
-]

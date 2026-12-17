@@ -1,7 +1,0 @@
-name = "tailspin"
-repository = "https://github.com/bensadeh/tailspin"
-category = "terminal"
-binaries = ["tspin"]
-alternatives_to = [
-  { name = "lnav", relation = "partial", notes = "Highlights log files and follows them; it has no SQL queries, filtering views or log format database." },
-]

@@ -1,6 +1,0 @@
-name = "rmux"
-repository = "https://github.com/Helvesec/rmux"
-category = "terminal"
-alternatives_to = [
-  { name = "tmux", relation = "partial", notes = "A terminal multiplexer that also runs natively on Windows; tmux configs and plugins do not carry over." },
-]

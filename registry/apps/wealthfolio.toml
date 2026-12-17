@@ -1,8 +1,0 @@
-name = "Wealthfolio"
-repository = "https://github.com/wealthfolio/wealthfolio"
-category = "productivity"
-gui = true
-
-[install.linux]
-type = "appimage"
-asset_pattern = "Wealthfolio_*.AppImage"

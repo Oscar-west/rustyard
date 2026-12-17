@@ -1,8 +1,0 @@
-name = "Vibe"
-repository = "https://github.com/thewh1teagle/vibe"
-category = "productivity"
-gui = true
-
-[install.linux]
-type = "deb"
-asset_pattern = "vibe_*.deb"

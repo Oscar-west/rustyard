@@ -1,6 +1,0 @@
-name = "fallow"
-repository = "https://github.com/fallow-rs/fallow"
-category = "development"
-alternatives_to = [
-  { name = "knip", relation = "partial", notes = "Finds unused files, exports and dependencies in JavaScript and TypeScript projects, and also reports duplication." },
-]

@@ -1,6 +1,0 @@
-name = "drill"
-repository = "https://github.com/fcsonline/drill"
-category = "development"
-alternatives_to = [
-  { name = "ab", relation = "partial", notes = "Load tests from YAML plans with several steps; Linux builds only." },
-]

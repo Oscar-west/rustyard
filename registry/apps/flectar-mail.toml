@@ -1,7 +1,0 @@
-name = "Flectar Mail"
-repository = "https://github.com/flectar/mail"
-category = "productivity"
-gui = true
-alternatives_to = [
-  { name = "Thunderbird", relation = "partial", notes = "Mail, calendar and contacts; it is in beta and has no add-on ecosystem." },
-]

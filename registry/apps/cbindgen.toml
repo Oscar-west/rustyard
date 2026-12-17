@@ -1,8 +1,0 @@
-name = "cbindgen"
-repository = "https://github.com/mozilla/cbindgen"
-category = "development"
-
-[install.linux]
-type = "binary"
-asset_pattern = "cbindgen-ubuntu22.04"
-arches = ["x86_64"]
