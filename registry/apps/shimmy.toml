@@ -1,0 +1,6 @@
+name = "Shimmy"
+repository = "https://github.com/Michael-A-Kuykendall/shimmy"
+category = "server"
+alternatives_to = [
+  { name = "Ollama", relation = "partial", notes = "Serves GGUF models over an OpenAI-compatible API; it has no model library or pull command like Ollama's." },
+]

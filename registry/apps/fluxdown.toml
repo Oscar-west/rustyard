@@ -1,0 +1,17 @@
+name = "FluxDown"
+repository = "https://github.com/zerx-lab/FluxDown"
+category = "productivity"
+gui = true
+
+[install.windows]
+type = "exe"
+asset_pattern = "FluxDown-*-windows-*-setup.exe"
+
+[install.macos]
+type = "dmg"
+asset_pattern = "FluxDown-*-macos-*.dmg"
+
+[install.linux]
+type = "appimage"
+asset_pattern = "FluxDown-*-linux-x64.AppImage"
+arches = ["x86_64"]

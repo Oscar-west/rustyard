@@ -1,0 +1,12 @@
+name = "OpenHuman"
+repository = "https://github.com/tinyhumansai/openhuman"
+category = "productivity"
+gui = true
+
+[install.macos]
+type = "dmg"
+asset_pattern = "OpenHuman_*.dmg"
+
+[install.linux]
+type = "appimage"
+asset_pattern = "OpenHuman_*.AppImage"

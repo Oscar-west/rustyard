@@ -1,0 +1,4 @@
+name = "Lap"
+repository = "https://github.com/julyx10/lap"
+category = "productivity"
+gui = true

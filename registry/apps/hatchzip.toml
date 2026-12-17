@@ -1,0 +1,6 @@
+name = "HatchZip"
+repository = "https://github.com/xevrion/hatchzip"
+category = "system"
+alternatives_to = [
+  { name = "7-Zip", relation = "partial", notes = "Extracts ZIP, 7z, RAR and tar archives; it is an extractor, not an archive creator." },
+]
