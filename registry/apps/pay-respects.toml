@@ -1,0 +1,4 @@
+name = "pay-respects"
+repository = "https://github.com/iffse/pay-respects"
+alternatives_to = ["thefuck"]
+category = "terminal"
