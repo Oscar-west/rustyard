@@ -1,4 +1,0 @@
-name = "Qingjian"
-repository = "https://github.com/qingjian-team/qingjian"
-category = "productivity"
-alternatives_to = [{ name = "Sogou Pinyin", relation = "partial", notes = "Chinese input (Pinyin, Shuangpin, Wubi) that runs fully on the device; fewer cloud features." }]

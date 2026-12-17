@@ -1,8 +1,0 @@
-name = "Quotio"
-repository = "https://github.com/nguyenphutrong/quotio"
-category = "development"
-gui = true
-
-[install.macos]
-type = "dmg"
-asset_pattern = "Quotio-*.dmg"

@@ -1,9 +1,0 @@
-name = "VectorCraft"
-repository = "https://github.com/storytold/vectorcraft"
-category = "productivity"
-alternatives_to = [{ name = "Inkscape", relation = "partial", notes = "A young project; Inkscape has far more tools and import/export formats." }, { name = "Adobe Illustrator", relation = "partial", notes = "Covers basic vector drawing and SVG; not Illustrator's full feature set or file format." }]
-gui = true
-
-[install.macos]
-type = "dmg"
-asset_pattern = "vectorcraft-*-macos-universal.dmg"

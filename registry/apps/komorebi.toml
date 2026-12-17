@@ -1,4 +1,0 @@
-name = "komorebi"
-repository = "https://github.com/LGUG2Z/komorebi"
-category = "system"
-alternatives_to = [{ name = "fancyzones", relation = "partial", notes = "Automatic tiling window manager for Windows, configured through files and a CLI; FancyZones is a simpler drag-to-zone tool." }]

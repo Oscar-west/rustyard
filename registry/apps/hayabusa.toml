@@ -1,7 +1,0 @@
-name = "Hayabusa"
-repository = "https://github.com/Yamato-Security/hayabusa"
-category = "system"
-
-[install.linux]
-type = "zip"
-asset_pattern = "hayabusa-*-lin-*-musl.zip"
