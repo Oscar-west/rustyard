@@ -1254,8 +1254,14 @@ impl Drop for Running {
 /// Runs the ignored test `name` in the installed copy under `root`, with a Temp of its own.
 #[cfg(windows)]
 fn i20_child(root: &Path, name: &str) -> std::process::Command {
+    i20_child_in(&installed_exe(&Paths::under(root.to_path_buf())), root, name)
+}
+
+/// [`i20_child`] in `program`, another copy of this test program.
+#[cfg(windows)]
+fn i20_child_in(program: &Path, root: &Path, name: &str) -> std::process::Command {
     let tmp = root.join("tmp");
-    let mut command = std::process::Command::new(installed_exe(&Paths::under(root.to_path_buf())));
+    let mut command = std::process::Command::new(program);
     command
         .arg(format!("self_install::tests::{name}"))
         .args(["--exact", "--ignored", "--nocapture"])
@@ -1368,4 +1374,134 @@ fn uninstall_with_a_window_open() {
     );
     assert!(earlier.exists(), "another copy in Temp was swept");
     std::fs::remove_dir_all(root).ok();
+}
+
+// ---- I-30: what uninstall says about the moved copy holds ----
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run by isolated_runs_sweep_temp"]
+fn i30_child_isolated() {
+    let Some(root) = std::env::var_os(I20_ROOT) else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    // Never this user's own Temp.
+    assert!(std::env::temp_dir().starts_with(&root));
+    let left = root.join("tmp").join("rustyard-uninstalled-0.exe");
+    let paths = Paths {
+        isolated: true,
+        ..Paths::under(root)
+    };
+    std::fs::write(&left, b"x").unwrap();
+    install(&paths, "1.2.3", &std::env::current_exe().unwrap()).unwrap();
+    assert!(!left.exists(), "install left an earlier copy in Temp");
+    std::fs::write(&left, b"x").unwrap();
+    uninstall(&paths).unwrap();
+    assert!(!left.exists(), "uninstall left an earlier copy in Temp");
+}
+
+/// With RUSTYARD_HOME set too, the next install or uninstall takes a copy left in Temp.
+#[cfg(windows)]
+#[test]
+fn isolated_runs_sweep_temp() {
+    let root = temp_dir("i30 isolated");
+    std::fs::create_dir_all(root.join("tmp")).unwrap();
+    let out = i20_child_in(&std::env::current_exe().unwrap(), &root, "i30_child_isolated")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run by delete_later_uses_windows_own_ping"]
+fn i30_child_delete_later() {
+    let Some(root) = std::env::var_os(I20_ROOT) else {
+        return;
+    };
+    let file = Path::new(&root).join("rustyard-uninstalled-11.exe");
+    std::fs::write(&file, b"parked").unwrap();
+    let _held = hold_open(&file);
+    let start = std::time::Instant::now();
+    let process = delete_later(&file, 3, 2).expect("delete_later spawns");
+    assert!(ends_within(&process, 30), "cmd did not stop after its tries");
+    let took = start.elapsed();
+    assert!(took.as_secs() >= 5, "three tries took only {took:?}");
+}
+
+/// Another `ping` first on PATH must not set the pace: one that returns at
+/// once would use up the tries while a window is still open.
+#[cfg(windows)]
+#[test]
+fn delete_later_uses_windows_own_ping() {
+    let root = temp_dir("i30 ping");
+    let bin = root.join("bin");
+    for dir in [&bin, &root.join("tmp")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    // whoami returns at once, whatever its arguments.
+    std::fs::copy(system_dir().unwrap().join("whoami.exe"), bin.join("ping.exe")).unwrap();
+    let mut path = bin.into_os_string();
+    path.push(";");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let out = i20_child_in(&std::env::current_exe().unwrap(), &root, "i30_child_delete_later")
+        .env("PATH", path)
+        // Makes `cmd` skip its own folder, System32, and go by PATH.
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// `cmd` deletes a path of 259 characters. A longer one it cannot, so
+/// `delete_later` must say so rather than start.
+#[cfg(windows)]
+#[test]
+fn delete_later_refuses_a_path_too_long_for_cmd() {
+    use std::os::windows::ffi::OsStrExt;
+    const NAME: &str = "rustyard-uninstalled-12.exe";
+    let root = temp_dir("i30-long");
+    let len = |p: &Path| p.as_os_str().encode_wide().count();
+    for total in [259, 260, 300] {
+        let mut dir = root.join(total.to_string());
+        // What is left for folder names, each with its separator.
+        let mut left = total - len(&dir) - 1 - NAME.len();
+        while left > 0 {
+            // Never leaves 1, which has no room for a name.
+            let take = if left <= 100 { left } else { (left - 2).min(100) };
+            dir.push("d".repeat(take - 1));
+            left -= take;
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(NAME);
+        assert_eq!(len(&file), total);
+        std::fs::write(&file, b"parked").unwrap();
+        let started = delete_later(&file, 3, 1);
+        assert_eq!(started.is_ok(), total < 260, "{total} characters: {started:?}");
+        if let Ok(process) = started {
+            assert!(ends_within(&process, 20), "{total} characters: cmd still runs");
+            assert!(!file.exists(), "{total} characters: the file stayed");
+        }
+    }
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// Half a surrogate pair cannot be written on the command line: `cmd` would
+/// look for another file.
+#[cfg(windows)]
+#[test]
+fn delete_later_refuses_a_path_that_is_not_unicode() {
+    use std::os::windows::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_wide(&[u16::from(b'a'), 0xD800, u16::from(b'b')]);
+    let file = temp_dir("i30-surrogate").join(name).join("rustyard-uninstalled-13.exe");
+    assert!(delete_later(&file, 1, 1).is_err());
 }
