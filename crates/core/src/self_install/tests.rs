@@ -753,3 +753,101 @@ fn the_default_expand_changes_nothing() {
     }
     assert_eq!(Fake::default().expand(r"%LOCALAPPDATA%\x"), r"%LOCALAPPDATA%\x");
 }
+
+// ---- falsifier round 2 (appended to crates/core/src/self_install/tests.rs) ----
+
+/// Nearby inputs for F2: install then uninstall must give back the PATH
+/// byte for byte, wherever the user's entries sit.
+#[test]
+fn r2_roundtrip_many_paths() {
+    for before in [
+        "",
+        ";",
+        r"C:\a",
+        r"C:\a;",
+        r"C:\a;;",
+        r";C:\a",
+        r"C:\a;;C:\b",
+        r"%USERPROFILE%\bin;C:\a;",
+        r"C:\a;C:\b;C:\c",
+    ] {
+        let (dir, paths, from) = setup("r2-roundtrip", b"x");
+        let mut sys = Fake::with_path(before);
+        install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+        uninstall_with(&paths, &mut sys).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+        assert_eq!(sys.path, before, "roundtrip of {before:?}");
+    }
+}
+
+/// F1 nearby: the user's own entry with other casing / trailing slash.
+#[test]
+fn r2_user_entry_other_forms_kept() {
+    let (dir, paths, from) = setup("r2-forms", b"x");
+    let home = home_text(&paths);
+    for own in [home.to_uppercase(), format!("{home}\\"), home.to_lowercase()] {
+        let before = format!(r"{own};C:\Windows");
+        let mut sys = Fake::with_path(&before);
+        install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+        uninstall_with(&paths, &mut sys).unwrap();
+        assert_eq!(sys.path, before, "own entry {own:?}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Writes the PATH, then the process dies (simulated by a panic) before
+/// install records that the entry is Rustyard's.
+struct CrashAfterPathWrite(Fake);
+
+impl System for CrashAfterPathWrite {
+    fn set_uninstall_entry(&mut self, v: &[(&'static str, Value)]) -> crate::Result<()> {
+        self.0.set_uninstall_entry(v)
+    }
+    fn remove_uninstall_entry(&mut self) -> crate::Result<()> {
+        self.0.remove_uninstall_entry()
+    }
+    fn user_path(&self) -> crate::Result<String> {
+        self.0.user_path()
+    }
+    fn set_user_path(&mut self, value: &str) -> crate::Result<()> {
+        self.0.set_user_path(value)?;
+        panic!("killed right after the PATH write");
+    }
+}
+
+/// A crash between the PATH write and the marker write leaves an entry
+/// Rustyard added that no later install or uninstall will ever take away.
+#[test]
+fn r2_crash_between_path_write_and_marker_leaks_the_entry() {
+    let (dir, paths, from) = setup("r2-crash", b"x");
+    let before = r"C:\Windows";
+    let mut crashing = CrashAfterPathWrite(Fake::with_path(before));
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = install_with(&paths, "1.2.3", &from, &mut crashing);
+    }));
+    assert!(crashed.is_err());
+    // The user runs install again (it is idempotent) and later uninstalls.
+    let mut sys = crashing.0.clone();
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before, "Rustyard's own PATH entry outlived uninstall");
+}
+
+/// A marker write that fails after the PATH write (here: the name is taken
+/// by a folder) fails install with the PATH already changed and unowned.
+#[test]
+fn r2_failed_marker_write_leaves_path_changed_and_unowned() {
+    let (dir, paths, from) = setup("r2-marker-fail", b"x");
+    std::fs::create_dir_all(paths.own_home.join(".added-to-path")).unwrap();
+    let before = r"C:\Windows";
+    let mut sys = Fake::with_path(before);
+    let result = install_with(&paths, "1.2.3", &from, &mut sys);
+    std::fs::remove_dir_all(dir).ok();
+    assert!(
+        result.is_ok() || sys.path == before,
+        "install failed ({:?}) yet changed PATH to {:?}",
+        result.err().map(|e| e.to_string()),
+        sys.path
+    );
+}
