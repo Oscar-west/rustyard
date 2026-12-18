@@ -192,7 +192,7 @@ fn with_dir_on_an_empty_path() {
 fn with_dir_after_a_trailing_separator() {
     assert_eq!(
         with_dir(r"C:\Windows;", DIR).unwrap(),
-        Some(format!(r"C:\Windows;{DIR}"))
+        Some(format!(r"C:\Windows;{DIR};"))
     );
 }
 
@@ -255,16 +255,22 @@ fn without_dir_when_it_is_not_there() {
 }
 
 #[test]
-fn without_dir_leaves_no_empty_entries() {
+fn without_dir_takes_only_its_own_separator() {
+    assert_eq!(
+        without_dir(&format!(r"C:\a;;{DIR};;C:\b"), DIR),
+        Some(r"C:\a;;;C:\b".to_owned())
+    );
     assert_eq!(without_dir(&format!(r"{DIR};C:\a"), DIR), Some(r"C:\a".to_owned()));
     assert_eq!(without_dir(&format!(r"C:\a;{DIR}"), DIR), Some(r"C:\a".to_owned()));
     assert_eq!(
         without_dir(&format!(r"C:\a;{DIR};C:\b"), DIR),
         Some(r"C:\a;C:\b".to_owned())
     );
-    let left = without_dir(&format!(r"C:\a;;{DIR};;C:\b"), DIR).unwrap();
-    assert_eq!(entries(&left), [r"C:\a", r"C:\b"]);
-    assert!(!left.starts_with(';') && !left.ends_with(';'), "{left}");
+    assert_eq!(
+        without_dir(&format!(r"C:\a;;C:\b;{DIR};"), DIR),
+        Some(r"C:\a;;C:\b;".to_owned())
+    );
+    assert_eq!(without_dir(DIR, DIR), Some(String::new()));
 }
 
 #[test]
@@ -551,4 +557,74 @@ fn install_says_it_is_for_windows() {
         Err(e) => assert!(e.to_string().contains("Windows"), "{e}"),
     }
     std::fs::remove_dir_all(dir).ok();
+}
+
+// ---- QA round 1 ----
+
+/// The user had the folder on PATH before Rustyard was installed; install
+/// says "already on your user PATH" and does not add it, yet uninstall
+/// takes the user's own entry away.
+#[test]
+fn proof_uninstall_keeps_a_path_entry_install_did_not_add() {
+    let (dir, paths, from) = setup("proof-path-owned", b"x");
+    let before = format!(r"C:\Windows;{}", home_text(&paths));
+    let mut sys = Fake::with_path(&before);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path_writes, 0, "install did not touch PATH");
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before, "uninstall removed a PATH entry it never added");
+}
+
+/// Uninstall rewrites unrelated parts of the user PATH (drops empty entries).
+#[test]
+fn proof_uninstall_leaves_other_entries_byte_identical() {
+    let (dir, paths, from) = setup("proof-path-bytes", b"x");
+    let before = r"C:\a;;C:\b;";
+    let mut sys = Fake::with_path(before);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before);
+}
+
+/// Install added the entry; a second install finds it already on PATH, yet
+/// the entry is still Rustyard's, so uninstall takes it away.
+#[test]
+fn uninstall_after_a_second_install_removes_the_entry_install_added() {
+    let (dir, paths, from) = setup("self-install-owned-twice", b"x");
+    let before = r"C:\Windows";
+    let mut sys = Fake::with_path(before);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path_writes, 1);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path_writes, 1, "the second install found it on PATH");
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before);
+}
+
+#[test]
+fn record_update_refreshes_version_and_size_of_the_installed_copy() {
+    let (dir, paths, from) = setup("self-record-update", b"x");
+    let mut sys = Fake::default();
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    std::fs::write(installed_exe(&paths), vec![0u8; 3000]).unwrap();
+    record_update(&paths, "2.0.0", &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    let got = as_map(&sys.entry.expect("an uninstall entry"));
+    assert_eq!(got["DisplayVersion"], text("2.0.0"));
+    assert_eq!(got["EstimatedSize"], Value::Number(3));
+    assert_eq!(got, as_map(&uninstall_entry(&paths, "2.0.0", 3)));
+}
+
+#[test]
+fn record_update_does_nothing_when_nothing_is_installed() {
+    let dir = temp_dir("self-record-update-nothing");
+    let paths = Paths::under(dir.join("home"));
+    let mut sys = Fake::default();
+    let result = record_update(&paths, "2.0.0", &mut sys);
+    std::fs::remove_dir_all(dir).ok();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(sys.entry, None);
 }
