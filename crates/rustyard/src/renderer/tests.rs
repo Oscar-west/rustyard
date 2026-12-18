@@ -213,3 +213,58 @@ fn copy_that_died_before_its_first_frame_is_still_detected() {
         Choice::Software { last_start_died: true }
     );
 }
+
+// Windows only: other systems let any process delete a file another holds
+// open, and the fallback only runs on Windows.
+
+/// Child half of `proof_confirm_race_across_processes`: a second healthy
+/// copy in its own process that starts and confirms in a loop.
+#[cfg(windows)]
+#[test]
+fn proof_child_healthy_copy_loop() {
+    let Some(dir) = std::env::var_os("RUSTYARD_PROOF_DIR") else {
+        return;
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < until {
+        let m = Marks::new(PathBuf::from(&dir));
+        if let Choice::Software { last_start_died: true } = m.choose(false) {
+            let _ = std::fs::write(PathBuf::from(&dir).join("CHILD-SAW-CRASH"), b"");
+        }
+        m.confirm();
+    }
+}
+
+/// Two healthy copies in two real processes, each starting and reaching its
+/// first frame. Neither ever crashes, so neither may ever be counted as a crash.
+#[cfg(windows)]
+#[test]
+fn proof_confirm_race_across_processes() {
+    let tmp = TempDir::new("proof-confirm-race");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "renderer::tests::proof_child_healthy_copy_loop",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("RUSTYARD_PROOF_DIR", tmp.path())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut died = 0;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < until {
+        let m = Marks::new(tmp.path());
+        if let Choice::Software { last_start_died: true } = m.choose(false) {
+            died += 1;
+        }
+        m.confirm();
+    }
+    child.wait().unwrap();
+    let child_saw = tmp.path().join("CHILD-SAW-CRASH").exists();
+    let pinned = std::fs::read_to_string(tmp.path().join(FAILED)).ok();
+    assert!(
+        died == 0 && !child_saw && pinned.is_none(),
+        "healthy copies counted as crashes: parent {died}, child {child_saw}, failed mark {pinned:?}"
+    );
+}
