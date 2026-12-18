@@ -117,7 +117,7 @@ fn write_file(reader: &mut dyn Read, dest: &Path, mode: Option<u32>, budget: &mu
     }
     let mut out = File::create(dest).map_err(io_at("create", dest))?;
     let limit = MAX_TOTAL - budget.total;
-    let n = io::copy(&mut reader.take(limit + 1), &mut out).map_err(io_at("write", dest))?;
+    let n = io::copy(&mut reader.take(limit + 1), &mut out).map_err(io_at("extract", dest))?;
     if n > limit {
         bail!("archive expands to more than {} GiB", MAX_TOTAL >> 30);
     }
