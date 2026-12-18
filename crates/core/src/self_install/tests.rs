@@ -1030,3 +1030,61 @@ fn uninstall_says_it_left_a_literal_entry_it_did_not_add() {
     assert_eq!(sys.path, before);
     assert!(steps.contains(&left_sentence(&paths)), "{steps:?}");
 }
+
+// ---- falsifier round 4 (appended to crates/core/src/self_install/tests.rs) ----
+
+fn r4_local(paths: &Paths) -> String {
+    paths
+        .own_home
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Install, then let `rewrite` change the stored PATH, then uninstall.
+fn r4_after_rewrite(tag: &str, rewrite: &dyn Fn(&str) -> String) -> (String, String) {
+    let (dir, paths, from) = setup(tag, b"x");
+    let home = home_text(&paths);
+    let local = r4_local(&paths);
+    let mut sys = Fake::with_vars(r"C:\Windows", &[("LOCALAPPDATA", &local)]);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path, format!(r"C:\Windows;{home}"));
+    assert!(paths.own_home.join(".added-to-path").exists());
+    sys.path = rewrite(&home);
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    (sys.path, home)
+}
+
+#[test]
+fn r4_other_case_is_removed() {
+    let (path, _) = r4_after_rewrite("r4-case", &|h| format!(r"C:\Windows;{}", h.to_uppercase()));
+    assert_eq!(path, r"C:\Windows");
+}
+
+#[test]
+fn r4_trailing_backslash_is_removed() {
+    let (path, _) = r4_after_rewrite("r4-slash", &|h| format!(r"C:\Windows;{h}\"));
+    assert_eq!(path, r"C:\Windows");
+}
+
+#[test]
+fn r4_two_literal_copies_are_removed() {
+    let (path, _) = r4_after_rewrite("r4-two", &|h| format!(r"C:\Windows;{h};C:\b;{h}"));
+    assert_eq!(path, r"C:\Windows;C:\b");
+}
+
+/// A PATH editor rewrote Rustyard's own entry (the only Rustyard entry left)
+/// with a variable. The marker says it is Rustyard's; the folder is about to
+/// be deleted, so a dead entry must not stay.
+#[test]
+fn r4_own_entry_rewritten_as_variable_is_removed() {
+    let (path, _) = r4_after_rewrite("r4-var", &|_| r"C:\Windows;%LOCALAPPDATA%\Programs\Rustyard".to_owned());
+    assert_eq!(
+        path, r"C:\Windows",
+        "Rustyard's own entry, rewritten as a variable, was left on PATH"
+    );
+}
