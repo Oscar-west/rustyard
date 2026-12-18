@@ -120,3 +120,6 @@ mod tests {
         assert_eq!(Config::default().registry_url, registry::DEFAULT_URL);
     }
 }
+
+#[cfg(test)]
+mod bad_file_tests;
