@@ -129,3 +129,40 @@ fn uninstall_with_an_unreadable_receipt_tells_the_user() {
     );
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn names_left_by_uninstall_are_behind_once_every_receipt_reads() {
+    let (dir, paths) = paths_in("behind-uninstall");
+    let r = receipt("eza", "ls", Mode::Redirect);
+    synced(&paths, &r);
+    let other = paths.receipts.join("other.toml");
+    fs::write(&other, "id = [not toml").unwrap();
+    crate::install::uninstall(&r, &paths, false).unwrap();
+    assert!(
+        !behind(&paths),
+        "sync would change nothing while a receipt is unreadable"
+    );
+
+    fs::remove_file(&other).unwrap();
+    assert!(behind(&paths), "`ls` still opens the removed program");
+
+    assert_eq!(sync(&paths).unwrap(), None);
+    let left = fs::read_to_string(native(&paths)).unwrap_or_default();
+    assert!(!left.contains("eza"), "script: {left}");
+    assert!(!behind(&paths), "sync brought everything in line");
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn behind_is_whether_the_script_differs_from_the_receipts() {
+    let (dir, paths) = paths_in("behind-normal");
+    assert!(!behind(&paths), "an empty home has nothing to do");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    assert!(!behind(&paths), "just synced");
+
+    receipts::save(&paths, &receipt("bat", "cat", Mode::Retire)).unwrap();
+    assert!(behind(&paths), "`cat` is in a receipt but not in the script");
+    assert_eq!(sync(&paths).unwrap(), None);
+    assert!(!behind(&paths), "synced again");
+    fs::remove_dir_all(dir).ok();
+}

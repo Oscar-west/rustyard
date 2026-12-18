@@ -1,5 +1,6 @@
 //! A config.toml that could not be read is told to the agent once: in the
-//! first tool answer of a session, not in every answer after it.
+//! first tool answer of a session, as an item of its own, not in every answer
+//! after it.
 
 use super::*;
 use rustyard_core::paths::Paths;
@@ -61,12 +62,21 @@ fn the_first_answer_carries_the_notice_and_later_ones_do_not() {
         .collect();
     assert_eq!(out.len(), 3, "{out:?}");
 
-    let first = text(&out[1]);
-    assert!(
-        first.contains(".bad"),
-        "the first answer must carry the notice: {first}"
-    );
-    assert!(first.contains("could not be read"), "first answer: {first}");
-    let second = text(&out[2]);
-    assert!(!second.contains(".bad"), "the notice is told once: {second}");
+    // Clients that only read the text still get the data as JSON.
+    let first = &out[1]["result"];
+    let data: Value = serde_json::from_str(&text(&out[1]))
+        .unwrap_or_else(|e| panic!("the first answer's text must be JSON ({e}): {}", text(&out[1])));
+    assert_eq!(data, first["structuredContent"]);
+    let second = &out[2]["result"];
+    assert_eq!(text(&out[1]), text(&out[2]), "the notice must not change the answer");
+
+    let items = first["content"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "the answer, then the notice: {items:?}");
+    assert_eq!(items[1]["type"], "text");
+    let notice = items[1]["text"].as_str().unwrap_or_default();
+    assert!(notice.contains(".bad"), "notice: {notice}");
+    assert!(notice.contains("could not be read"), "notice: {notice}");
+
+    let items = second["content"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "the notice is told once: {items:?}");
 }
