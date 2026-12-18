@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use rustyard_core::config::Config;
-use rustyard_core::install::{self, Host, Progress};
+use rustyard_core::install::{self, Host, Installed, Progress};
 use rustyard_core::manifest::Relation;
 use rustyard_core::paths::Paths;
 use rustyard_core::pkgmgr::{Manager, Task};
@@ -300,7 +300,11 @@ fn install_one(ctx: &Ctx, id: &str, yes: bool, verb: &str) -> Result<bool> {
     if !confirm(&format!("{verb} {}?", app.manifest.name), yes) {
         return Ok(false);
     }
-    let r = install::execute(&plan, app, &ctx.host, &ctx.paths, true, &mut progress)?;
+    let Installed { receipt: r, note } = install::execute(&plan, app, &ctx.host, &ctx.paths, true, &mut progress)?;
+    // The install worked; only the old names are behind.
+    if let Some(n) = note {
+        eprintln!("warning: {n}");
+    }
     let first = installed.is_none() && !matches!(r.method, Method::Assisted { .. });
     if let Method::Package { manager, .. } = &r.method {
         println!("{} is installed and up to date in {}.", r.name, manager.label());
@@ -614,7 +618,12 @@ pub fn run(cmd: Command) -> Result<()> {
                 match install::plan_for(app, &ctx.host, &ctx.config, receipt, &ctx.index.blocked) {
                     Ok(plan) if install::unattended(&plan) => {
                         match install::execute(&plan, app, &ctx.host, &ctx.paths, false, &mut |_| {}) {
-                            Ok(r) => println!("{} updated to {}.", r.name, version::display(&r.version)),
+                            Ok(Installed { receipt: r, note }) => {
+                                println!("{} updated to {}.", r.name, version::display(&r.version));
+                                if let Some(n) = note {
+                                    eprintln!("warning: {n}");
+                                }
+                            }
                             Err(e) => eprintln!("{}: {e}", u.name),
                         }
                     }

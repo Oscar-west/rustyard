@@ -54,15 +54,17 @@ impl Rustyard {
                         step(i, s);
                     }
                 });
+                let (r, note) = match r {
+                    Ok(done) => (Ok(done.receipt), done.note),
+                    Err(e) => (Err(e), None),
+                };
+                let mut said = vec![note];
                 if let (Ok(_), Some((names, mode))) = (&r, takeover) {
                     step(i, Step::Rename);
-                    let note = match replace::apply(&paths, app, names, *mode) {
-                        Err(e) => Some(e.to_string()),
-                        // Done, but a shell will not see it yet.
-                        Ok(m) if blocked.as_ref() == Some(&m) => Some(short_blocked()),
-                        Ok(_) => None,
-                    };
-                    if let Some(n) = note.filter(|n| !notes.contains(n)) {
+                    said.push(rename_note(&paths, app, names, *mode, blocked.as_deref()));
+                }
+                for n in said.into_iter().flatten() {
+                    if !notes.contains(&n) {
                         notes.push(n);
                     }
                 }
@@ -483,7 +485,7 @@ impl Rustyard {
                         self.run = None;
                     }
                     let mut toast = format!("{line}{hint}");
-                    if let Some(n) = notes.first() {
+                    for n in &notes {
                         toast = format!("{toast} {n}");
                     }
                     let error = !failed.is_empty() || !notes.is_empty();
@@ -585,12 +587,16 @@ impl Rustyard {
             }
             Message::SetTheme(t) => {
                 self.config.theme = t;
-                let _ = self.config.save(&self.paths);
+                if let Err(e) = self.config.save(&self.paths) {
+                    self.notify(format!("Could not save settings: {e}"), true);
+                }
             }
             Message::UsePackageManagers(on) => {
                 self.config.use_package_managers = on;
                 self.plans.clear();
-                let _ = self.config.save(&self.paths);
+                if let Err(e) = self.config.save(&self.paths) {
+                    self.notify(format!("Could not save settings: {e}"), true);
+                }
             }
             Message::InstallWith(choice) => {
                 self.config.install_with = choice;
@@ -736,7 +742,22 @@ fn summary(installed: &[Receipt], failed: &[(String, String)], total: usize, upd
     (line, hint)
 }
 
+/// Let the installed app take over `names`. Returns what to tell the user when
+/// the names do not open it everywhere; `blocked` is [`replace::blocked`].
+fn rename_note(paths: &Paths, app: &App, names: &[String], mode: NameMode, blocked: Option<&str>) -> Option<String> {
+    match replace::apply(paths, app, names, mode) {
+        Err(e) => Some(e.to_string()),
+        // Done, but a shell will not see it yet.
+        Ok(m) if blocked == Some(m.as_str()) => Some(short_blocked()),
+        // Nothing was replaced, because a receipt does not read.
+        Ok(m) => replace::unreadable_note(paths).filter(|n| *n == m),
+    }
+}
+
 /// The PowerShell warning, short enough to sit under a list.
 pub(super) fn short_blocked() -> String {
     "PowerShell blocks profile scripts here, so the old names still open the old programs there.".into()
 }
+
+#[cfg(test)]
+mod rename_note_tests;

@@ -14,6 +14,8 @@
 //! 3. [`uninstall`] removes exactly the files in the receipt, and only if
 //!    they are inside Rustyard's own directories.
 
+#[cfg(test)]
+mod finish_tests;
 mod launch;
 mod place;
 mod plan;
@@ -201,6 +203,14 @@ fn keeps_promise(planned: Verification, actual: Verification, file_name: &str) -
     Ok(())
 }
 
+/// An install or update that worked.
+#[derive(Debug, Clone)]
+pub struct Installed {
+    pub receipt: Receipt,
+    /// What the user should know: old names that still open the old version.
+    pub note: Option<String>,
+}
+
 /// `interactive` is true when a terminal is attached (CLI).
 pub fn execute(
     plan: &Plan,
@@ -209,7 +219,7 @@ pub fn execute(
     paths: &Paths,
     interactive: bool,
     progress: &mut dyn FnMut(Progress),
-) -> Result<Receipt> {
+) -> Result<Installed> {
     tidy(paths);
     let base = Receipt {
         id: plan.id.clone(),
@@ -366,22 +376,27 @@ pub fn execute(
             }
         }
     };
-    let mut receipt = receipt;
+    finish(paths, receipt, app)
+}
+
+/// Record what is now on disk and move the old names to it. Once the receipt
+/// is saved the install worked; old names left behind are only a note.
+fn finish(paths: &Paths, mut receipt: Receipt, app: &App) -> Result<Installed> {
     let moved = crate::replace::refresh(&mut receipt, app);
     receipts::save(paths, &receipt)?;
     settle(paths, &receipt.id);
-    if moved {
-        // The receipt is saved, so only the old names are behind.
-        if let Some(note) = crate::replace::unreadable_note(paths) {
-            bail!(
-                "{} {} was installed, but the old names could not be moved to it. {note}",
-                receipt.name,
-                version::display(&receipt.version)
-            );
-        }
-        crate::replace::sync(paths)?;
-    }
-    Ok(receipt)
+    let why = if moved {
+        crate::replace::unreadable_note(paths).or_else(|| crate::replace::sync(paths).err().map(|e| e.to_string()))
+    } else {
+        None
+    };
+    let note = why.map(|why| {
+        format!(
+            "The old names could not be moved to the new version of {}. {why}",
+            receipt.name
+        )
+    });
+    Ok(Installed { receipt, note })
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
