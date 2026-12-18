@@ -647,3 +647,6 @@ mod tests {
 
 #[cfg(test)]
 mod unreadable_tests;
+
+#[cfg(test)]
+mod restore_tests;
