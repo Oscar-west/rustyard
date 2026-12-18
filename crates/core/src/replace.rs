@@ -219,6 +219,35 @@ pub(crate) fn unreadable_note(paths: &Paths) -> Option<String> {
     })
 }
 
+fn takeovers(paths: &Paths) -> Vec<Takeover> {
+    receipts::load_all(paths).into_iter().flat_map(|r| r.replaces).collect()
+}
+
+/// The family whose script is always written while something is replaced.
+fn is_native(family: Family) -> bool {
+    (family == Family::PowerShell) == cfg!(windows)
+}
+
+/// Whether the generated scripts differ from the receipts, so `sync` has work.
+/// An uninstall while some receipt was unreadable leaves the old name opening
+/// a removed program, and no receipt remembers it; only the script shows it.
+/// False while a receipt is unreadable, when `sync` would change nothing.
+pub fn behind(paths: &Paths) -> bool {
+    if !receipts::unreadable(paths).is_empty() {
+        return false;
+    }
+    let takeovers = takeovers(paths);
+    [Family::Sh, Family::Fish, Family::PowerShell]
+        .into_iter()
+        .any(|family| {
+            match fs::read(generated(paths, family)) {
+                Ok(old) => takeovers.is_empty() || old != script(family, &takeovers).as_bytes(),
+                // Other families are only written for shells that are set up.
+                Err(_) => is_native(family) && !takeovers.is_empty(),
+            }
+        })
+}
+
 /// Bring the generated files and profiles in line with the receipts.
 /// Returns why replacing cannot take effect yet, if the system prevents it.
 pub fn sync(paths: &Paths) -> Result<Option<String>> {
@@ -227,7 +256,7 @@ pub fn sync(paths: &Paths) -> Result<Option<String>> {
     if let Some(note) = unreadable_note(paths) {
         return Ok(Some(note));
     }
-    let takeovers: Vec<Takeover> = receipts::load_all(paths).into_iter().flat_map(|r| r.replaces).collect();
+    let takeovers = takeovers(paths);
     let mut blocked = None;
     let mut profiles = Vec::new();
     if !paths.isolated {
@@ -323,8 +352,7 @@ fn scripts_allowed(exe: &str) -> bool {
 fn write(paths: &Paths, takeovers: &[Takeover], profiles: &[Profile]) -> Result<()> {
     for family in [Family::Sh, Family::Fish, Family::PowerShell] {
         let file = generated(paths, family);
-        let native = (family == Family::PowerShell) == cfg!(windows);
-        let used = native || profiles.iter().any(|p| p.family == family);
+        let used = is_native(family) || profiles.iter().any(|p| p.family == family);
         if !takeovers.is_empty() && used {
             receipts::write_atomic(&file, script(family, takeovers).as_bytes())?;
         } else if file.exists() {

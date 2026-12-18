@@ -691,8 +691,9 @@ impl Rustyard {
         let replaced = state.receipts.iter().any(|r| !r.replaces.is_empty());
         let paths = state.paths.clone();
         let tasks = Task::batch([
-            // A shell may have been set up, or allowed, since last time.
-            if replaced {
+            // A shell may have been set up, or allowed, since last time, or
+            // an uninstall may have left a name behind.
+            if replaced || replace::behind(&state.paths) {
                 // Discarded: its Dismiss would hide the notice about settings.
                 work(move || drop(replace::sync(&paths)), |()| Message::Dismiss).discard()
             } else {

@@ -226,15 +226,14 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let name = params["name"].as_str().unwrap_or_default();
                 let args = &params["arguments"];
                 let token = params["_meta"]["progressToken"].clone();
-                let mut answer = self.call(name, args, token).map_err(|e| (-32602, e))?;
-                // Told once, in the first answer of the session.
+                let answer = self.call(name, args, token).map_err(|e| (-32602, e))?;
+                let mut content = vec![json!({ "type": "text", "text": answer.text })];
+                // Told once, in the first answer of the session, and as its
+                // own item: clients may parse the answer's text as JSON.
                 if let Some(notice) = self.ctx.notice.take() {
-                    answer.text = format!("{}\n\n{notice}", answer.text);
+                    content.push(json!({ "type": "text", "text": notice }));
                 }
-                let mut result = json!({
-                    "content": [{ "type": "text", "text": answer.text }],
-                    "isError": answer.error,
-                });
+                let mut result = json!({ "content": content, "isError": answer.error });
                 if let Some(data) = answer.data.filter(Value::is_object) {
                     result["structuredContent"] = data;
                 }

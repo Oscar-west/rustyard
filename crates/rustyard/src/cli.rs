@@ -365,6 +365,11 @@ pub fn run(cmd: Command) -> Result<()> {
     if let Some(notice) = ctx.notice.as_ref().filter(|_| !matches!(cmd, Command::Mcp)) {
         eprintln!("warning: {notice}");
     }
+    // Best effort and silent: it is not what the user asked for, and stdout
+    // carries the protocol for `mcp`.
+    if replace::behind(&ctx.paths) {
+        let _ = replace::sync(&ctx.paths);
+    }
     match cmd {
         Command::Gui => unreachable!(),
         Command::Mcp => return crate::mcp::serve(ctx),
