@@ -122,6 +122,25 @@ fn software_stays_chosen_across_many_starts_after_a_failure() {
 }
 
 #[test]
+fn an_update_tries_dx12_again_after_a_failure() {
+    let tmp = TempDir::new("update");
+    let old = Marks::for_version(tmp.path(), "0.17.0");
+    assert_eq!(old.choose(false), Choice::Dx12);
+    old.fail();
+    assert_eq!(
+        Marks::for_version(tmp.path(), "0.17.0").choose(false),
+        Choice::Software { last_start_died: false }
+    );
+    let new = Marks::for_version(tmp.path(), "0.18.0");
+    assert_eq!(new.choose(false), Choice::Dx12);
+    new.fail();
+    assert_eq!(
+        Marks::for_version(tmp.path(), "0.18.0").choose(false),
+        Choice::Software { last_start_died: false }
+    );
+}
+
+#[test]
 fn relaunch_command_uses_software_and_passes_args_through() {
     let exe = Path::new("C:/Program Files/rustyard/rustyard.exe");
     let args: Vec<OsString> = vec!["gui".into(), "--flag".into(), "two words".into()];

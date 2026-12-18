@@ -1,7 +1,8 @@
 //! A Windows driver can fail DX12 in ways iced cannot fall back from: a
 //! panic, or the process dying outright. A mark on disk is left while a
 //! DX12 start has shown no frame, so the next start (or a relaunch right
-//! away) uses software rendering instead.
+//! away) uses software rendering instead. The failure is remembered for this
+//! version only: an update may bring a wgpu that works with the driver.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::ffi::OsString;
@@ -17,6 +18,7 @@ const FAILED: &str = "renderer-dx12-failed";
 
 pub struct Marks {
     dir: PathBuf,
+    version: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,14 +33,25 @@ pub enum Choice {
 
 impl Marks {
     pub fn new(dir: impl Into<PathBuf>) -> Marks {
-        Marks { dir: dir.into() }
+        Marks::for_version(dir, env!("CARGO_PKG_VERSION"))
+    }
+
+    pub fn for_version(dir: impl Into<PathBuf>, version: &str) -> Marks {
+        Marks {
+            dir: dir.into(),
+            version: version.to_string(),
+        }
+    }
+
+    fn failed_in_this_version(&self) -> bool {
+        fs::read_to_string(self.dir.join(FAILED)).is_ok_and(|v| v.trim() == self.version)
     }
 
     pub fn choose(&self, user_chose: bool) -> Choice {
         if user_chose {
             return Choice::User;
         }
-        if self.dir.join(FAILED).exists() {
+        if self.failed_in_this_version() {
             return Choice::Software { last_start_died: false };
         }
         if self.dx12_unconfirmed() {
@@ -58,7 +71,7 @@ impl Marks {
     }
 
     pub fn fail(&self) {
-        let _ = fs::write(self.dir.join(FAILED), b"");
+        let _ = fs::write(self.dir.join(FAILED), &self.version);
         self.confirm();
     }
 }
