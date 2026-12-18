@@ -37,6 +37,8 @@ registry/apps/*.toml ──(GitHub Actions, daily)──▶ index.json ──(on
 
 Rustyard never installs a package manager, and never asks you to.
 
+A direct download comes first by default. To install with a package manager instead when the app lists one for your system, turn on "Prefer package managers" in Settings, or run `rustyard package-managers first` (`fallback` is the default, `off` never uses them). Cargo does not count: it still runs only when nothing else fits. Updates and removal stay with whatever installed each app.
+
 On Windows, windowed apps get a Start menu entry under "Rustyard Apps", and programs that need the files next to them (like Helix) get a small `.cmd` launcher on PATH instead of a copy.
 
 ## Security
