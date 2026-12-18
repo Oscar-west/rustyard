@@ -360,37 +360,52 @@ fn write_profile(file: &Path, bytes: &[u8]) -> Result<()> {
 /// the real one replaces it, or, when no temp file can be made, a backup is
 /// kept before writing in place.
 fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
+    let named = |e: Error| Error::new(format!("could not write {}: {e}", file.display()));
     let real = match fs::canonicalize(file) {
         Ok(p) => p,
         // A new profile, or a link to a file not there yet: nothing to lose.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return write_in_place(file, write),
-        Err(e) => return Err(e.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return write_in_place(file, write).map_err(named);
+        }
+        Err(e) => return Err(named(e.into())),
     };
+    // A rename would replace a read-only profile the user protected, which
+    // an in-place write never did.
+    if let Err(e) = fs::OpenOptions::new().write(true).open(&real) {
+        return Err(named(e.into()));
+    }
+    let meta = fs::metadata(&real).map_err(|e| named(e.into()))?;
     let name = real.file_name().unwrap_or_default().to_string_lossy();
     let tmp = real.with_file_name(format!("{name}.rustyard-tmp{}", std::process::id()));
-    let mut f = match fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&tmp)
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
     {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // Born with the profile's mode, so a 0600 profile's text is never
+        // readable by others, even for a moment.
+        opts.mode(meta.permissions().mode() & 0o7777);
+    }
+    let mut f = match opts.open(&tmp) {
         Ok(f) => f,
         Err(_) => {
             // Read-only folder, or something in the way. The backup holds the
-            // user's own text, so one already there is never replaced.
+            // user's own text, so one already there is never replaced. When
+            // the folder refuses the backup too, writing in place is nothing
+            // worse than before temp files were used.
             let mut bak = file.as_os_str().to_owned();
             bak.push(".rustyard-bak");
             if fs::symlink_metadata(&bak).is_err() {
-                fs::copy(&real, &bak)?;
+                let _ = fs::copy(&real, &bak);
             }
-            return write_in_place(&real, write);
+            return write_in_place(&real, write).map_err(named);
         }
     };
     let r = (|| -> Result<()> {
         write(&mut f)?;
         f.sync_all()?;
         drop(f);
-        let meta = fs::metadata(&real)?;
+        // Again: the umask may have cleared bits the profile has.
         fs::set_permissions(&tmp, meta.permissions())?;
         #[cfg(unix)]
         {
@@ -404,7 +419,7 @@ fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io:
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }
-    r
+    r.map_err(named)
 }
 
 fn write_in_place(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
