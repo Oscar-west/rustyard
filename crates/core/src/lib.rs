@@ -21,6 +21,7 @@ pub mod receipts;
 pub mod registry;
 pub mod replace;
 pub mod search;
+pub mod self_install;
 pub mod self_update;
 pub mod start_menu;
 pub mod version;
@@ -28,6 +29,7 @@ pub mod virustotal;
 pub mod wildcard;
 
 use std::fmt;
+use std::path::Path;
 
 /// Rustyard reports errors to people, not to other programs, so a
 /// message is all callers need.
@@ -52,6 +54,11 @@ impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error(e.to_string())
     }
+}
+
+/// Maps an I/O error to "could not {action} {path}: {e}", for `.map_err`.
+pub(crate) fn io_at<'a>(action: &'a str, path: &'a Path) -> impl FnOnce(std::io::Error) -> Error + 'a {
+    move |e| Error(format!("could not {action} {}: {e}", path.display()))
 }
 
 #[cfg(feature = "net")]

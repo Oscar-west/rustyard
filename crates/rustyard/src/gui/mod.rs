@@ -31,7 +31,7 @@ use rustyard_core::receipts::{self, Method, Receipt, Verification};
 use rustyard_core::registry::{self, App, Index};
 use rustyard_core::replace::{self, Mode as NameMode};
 use rustyard_core::start_menu::{self, Own};
-use rustyard_core::{oxidize, pathenv, search, self_update, version};
+use rustyard_core::{oxidize, pathenv, search, self_install, self_update, version};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -174,6 +174,9 @@ enum Message {
     SkipStartMenu,
     StarRustyard,
     SkipStar,
+    /// Install this copy for the user, in place of the Start menu offer.
+    InstallSelf,
+    SelfInstalled(Result<PathBuf, String>),
     UpdateSelf,
     /// What the update of Rustyard is doing; `None` as time passes.
     OwnProgress(Option<install::Progress>),
@@ -235,6 +238,9 @@ struct Rustyard {
     /// What updates this copy when something else put it here. Looked up
     /// once: it reads the disk.
     managed: Option<self_update::Managed>,
+    /// This copy runs from elsewhere (a download, Temp) on Windows and can
+    /// install itself.
+    installable: bool,
     /// Logos by URL, shared by the apps that use the same one. `None` while
     /// loading or when it could not be loaded, so neither asks again.
     icons: HashMap<String, Option<img::Handle>>,
@@ -648,7 +654,13 @@ impl Rustyard {
             self_update::clean_up(exe);
         }
         let managed = exe.as_deref().and_then(self_update::managed_elsewhere);
+        let installable = cfg!(windows)
+            && exe
+                .as_deref()
+                .is_some_and(|e| !self_install::is_installed_copy(&paths, e))
+            && managed.is_none();
         let mut state = Rustyard {
+            installable,
             start_menu: own,
             own_update: OwnUpdate::Idle,
             own_run: None,
@@ -1070,6 +1082,63 @@ mod tests {
         assert_eq!(app.icons.len(), urls.len(), "one entry for each distinct logo");
         // A new index naming the same logos does not load them again.
         assert_eq!(app.load_icons().units(), 0);
+    }
+
+    /// An automatic update that could not be planned is not dropped silently.
+    #[test]
+    fn a_failed_automatic_update_plan_is_shown() {
+        let mut app = opened();
+        let _ = app.update(Message::AutoPlans(vec![Err("Foo: the release was pulled".into())]));
+        let (msg, error) = app.notice.clone().expect("a notice about the failed update");
+        assert!(msg.contains("Foo: the release was pulled"), "{msg}");
+        assert!(error);
+    }
+
+    /// Plan errors end with a period; the notice must not read "..".
+    #[test]
+    fn a_failed_plan_notice_has_no_double_period() {
+        let msg =
+            auto_update_notice(&["Foo: Foo was installed with Homebrew, which is not available on this computer."]);
+        assert!(!msg.contains(".."), "{msg}");
+    }
+
+    #[test]
+    fn no_plans_no_notice() {
+        let mut app = opened();
+        let _ = app.update(Message::AutoPlans(vec![]));
+        assert!(app.notice.is_none());
+    }
+
+    fn auto_update_notice(errs: &[&str]) -> String {
+        let mut app = opened();
+        let _ = app.update(Message::AutoPlans(errs.iter().map(|e| Err(e.to_string())).collect()));
+        app.notice.clone().expect("notice").0
+    }
+
+    /// Pulled-release reasons are free text: they may end in "!", "?" or a newline.
+    #[test]
+    fn a_pulled_reason_keeps_its_own_ending() {
+        for reason in [
+            "Compromised.\n",
+            "Do not install this!",
+            "Is this malware? Yes.",
+            "Why was this listed?",
+        ] {
+            let e = format!("Foo: Foo v1.4.0 was pulled from Rustyard on 2026-12-17: {reason}");
+            let msg = auto_update_notice(&[&e]);
+            assert!(
+                !msg.contains('\n') && !msg.contains("!.") && !msg.contains("?.") && !msg.ends_with(".."),
+                "{msg:?}"
+            );
+            assert!(msg.ends_with(['.', '!', '?']), "{msg:?}");
+        }
+    }
+
+    /// Text inside an error is never cut.
+    #[test]
+    fn dots_inside_an_error_are_kept() {
+        let msg = auto_update_notice(&["Foo: Foo 1.2.3 failed: see https://example.com/a.b."]);
+        assert!(msg.contains("Foo 1.2.3 failed: see https://example.com/a.b"), "{msg}");
     }
 }
 

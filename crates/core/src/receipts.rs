@@ -5,7 +5,7 @@
 use crate::assets::Format;
 use crate::paths::Paths;
 use crate::pkgmgr::Manager;
-use crate::{Result, bail};
+use crate::{Result, bail, io_at};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -126,16 +126,18 @@ pub fn now() -> u64 {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(io_at("create", parent))?;
     }
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut f = std::fs::File::create(&tmp)?;
+    let mut f = std::fs::File::create(&tmp).map_err(io_at("write", &tmp))?;
     let flushed = f.write_all(bytes).and_then(|()| f.sync_all());
     drop(f);
-    flushed.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })?;
-    Ok(())
+    flushed
+        .map_err(io_at("write", &tmp))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(io_at("write", path)))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 fn file(paths: &Paths, id: &str) -> Result<PathBuf> {

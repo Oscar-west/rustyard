@@ -161,7 +161,7 @@ pub fn managed_elsewhere(exe: &Path) -> Option<Managed> {
     } else if has(".cargo") {
         Managed::runs(
             "It was installed with Cargo.",
-            "cargo install --git https://github.com/rustyardorg/rustyard rustyard",
+            "cargo install --git https://github.com/rustyardorg/rustyard --locked rustyard",
         )
     } else if has("winget") {
         // Windows cannot replace a running program, so the user runs it
@@ -228,8 +228,13 @@ fn exe_name(exe: &Path) -> String {
 
 /// Windows cannot delete a running program, so an update leaves the old one
 /// beside the new under this name until the next start.
-fn aside_prefix(exe: &Path) -> String {
+pub(crate) fn aside_prefix(exe: &Path) -> String {
     format!(".{}.old-", exe_name(exe))
+}
+
+/// The name a new copy has in the same folder before it takes over.
+pub(crate) fn next_prefix(exe: &Path) -> String {
+    format!(".{}.new-", exe_name(exe))
 }
 
 /// Delete what earlier updates left behind. Copies still running stay.
@@ -246,11 +251,11 @@ pub fn clean_up(exe: &Path) {
 }
 
 /// `exe` is always either fully old or fully new.
-fn swap(new: &Path, exe: &Path) -> Result<()> {
+pub(crate) fn swap(new: &Path, exe: &Path) -> Result<()> {
     let denied = |e: std::io::Error| Error::new(format!("Rustyard cannot change {}: {e}", exe.display()));
     let stamp = format!("{}-{}", std::process::id(), receipts::now());
     // First into the same folder, so that what remains is two renames.
-    let next = exe.with_file_name(format!(".{}.new-{stamp}", exe_name(exe)));
+    let next = exe.with_file_name(format!("{}{stamp}", next_prefix(exe)));
     let aside = exe.with_file_name(format!("{}{stamp}", aside_prefix(exe)));
     let placed = fs::copy(new, &next)
         .map_err(denied)
@@ -368,7 +373,12 @@ pub fn update(
     install::make_executable(&new)?;
     check_runs(&new, &release.version)?;
     progress(Progress::Install);
-    swap(&new, exe)
+    swap(&new, exe)?;
+    if crate::self_install::is_installed_copy(paths, exe) {
+        // The update itself succeeded; a stale Installed apps entry is no reason to fail it.
+        let _ = crate::self_install::record_update_here(paths, version::display(&release.version));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -513,6 +523,7 @@ mod tests {
             "{}",
             cargo.sentence()
         );
+        assert!(cargo.sentence().contains("--locked"), "{}", cargo.sentence());
         let deb = managed_elsewhere(Path::new("/usr/bin/rustyard")).unwrap();
         assert!(deb.command.is_none() && !deb.sentence().contains('`'));
     }
