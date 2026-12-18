@@ -100,3 +100,32 @@ fn a_finished_update_moves_the_old_names_to_the_new_program() {
         "script: {script}"
     );
 }
+
+/// Every receipt reads, but the script that moves the names cannot be written.
+#[test]
+fn a_failed_sync_does_not_fail_a_finished_update() {
+    let (_home, paths) = paths_in("finish-sync-fails");
+    installed_before(&paths);
+    // A file cannot replace a directory with something in it, on any platform.
+    let name = if cfg!(windows) { "replace.ps1" } else { "replace.sh" };
+    let in_the_way = paths.data.join(name);
+    fs::remove_file(&in_the_way).unwrap();
+    fs::create_dir(&in_the_way).unwrap();
+    fs::write(in_the_way.join("keep"), "").unwrap();
+    assert_eq!(replace::unreadable_note(&paths), None, "every receipt must read here");
+    assert!(replace::sync(&paths).is_err(), "sync itself must fail here");
+
+    let done = finish(&paths, receipt(&paths, "2.0.0", "new-tool"), &app())
+        .expect("the app is on disk and its receipt is saved, so the update did not fail");
+
+    assert_eq!(done.receipt.version, "2.0.0");
+    let saved = receipts::load(&paths, "tool").unwrap();
+    assert_eq!(saved.version, "2.0.0");
+    assert!(
+        saved.replaces[0].program.contains("new-tool"),
+        "the saved takeover must follow the program: {:?}",
+        saved.replaces
+    );
+    let note = done.note.expect("the old names were left behind, which must be said");
+    assert!(note.contains("old names could not be moved"), "note: {note}");
+}

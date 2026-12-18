@@ -86,3 +86,55 @@ fn names_left_by_uninstall_are_cleared_on_boot() {
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+fn isolated(dir: &std::path::Path) -> Paths {
+    Paths {
+        isolated: true,
+        ..Paths::under(dir.to_path_buf())
+    }
+}
+
+/// Sends `message` to an app whose config.toml could not be opened, so it
+/// cannot be saved, and checks that the window says so.
+fn assert_failed_save_is_shown(name: &str, message: Message) {
+    let dir = dir(name);
+    let paths = isolated(&dir);
+    // Reading a directory fails on every platform, and not with NotFound.
+    std::fs::create_dir_all(&paths.config_file).unwrap();
+    let file = paths.config_file.display().to_string();
+    let mut app = Rustyard::boot_in(paths).0;
+    // Only what the message itself says counts, not the notice from boot.
+    app.notice = None;
+
+    let _ = app.update(message);
+
+    let (msg, error) = app.notice.clone().expect("a setting that was not saved must be shown");
+    assert!(error, "must be shown as an error: {msg}");
+    assert!(msg.contains("Could not save settings"), "notice: {msg}");
+    assert!(msg.contains(&file), "notice must name {file}: {msg}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_theme_that_could_not_be_saved_is_shown() {
+    assert_failed_save_is_shown("theme-unsaved", Message::SetTheme(ThemeChoice::Dark));
+}
+
+#[test]
+fn a_package_manager_choice_that_could_not_be_saved_is_shown() {
+    assert_failed_save_is_shown("managers-unsaved", Message::UsePackageManagers(false));
+}
+
+#[test]
+fn a_saved_theme_shows_no_error() {
+    let dir = dir("theme-saved");
+    let paths = isolated(&dir);
+    let mut app = Rustyard::boot_in(paths.clone()).0;
+    app.notice = None;
+
+    let _ = app.update(Message::SetTheme(ThemeChoice::Dark));
+
+    assert_eq!(app.notice, None);
+    assert_eq!(Config::load(&paths).theme, ThemeChoice::Dark);
+    std::fs::remove_dir_all(dir).ok();
+}
