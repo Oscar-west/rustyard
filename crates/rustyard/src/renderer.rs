@@ -116,7 +116,11 @@ impl Marks {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // DELETE lets `release` delete the mark through this handle.
+            options.access_mode(win::GENERIC_WRITE | win::DELETE).share_mode(0);
+        }
         let Ok(file) = fs::create_dir_all(&self.dir).and_then(|()| options.open(&path)) else {
             return;
         };
@@ -131,11 +135,52 @@ impl Marks {
         let Some((path, file)) = lock(&self.own).take() else {
             return;
         };
+        // Deleting through the open handle leaves no moment where the mark
+        // is unheld, so another copy's sweep cannot take it for a crash.
+        #[cfg(windows)]
+        let deleted = remove && win::delete_on_close(&file);
+        #[cfg(not(windows))]
+        let deleted = false;
         drop(file);
-        if remove {
+        if remove && !deleted {
             let _ = fs::remove_file(&path);
         }
         lock(&LIVE).remove(&path);
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::io::AsRawHandle;
+
+    pub const GENERIC_WRITE: u32 = 0x4000_0000;
+    pub const DELETE: u32 = 0x0001_0000;
+    const FILE_DISPOSITION_INFO: i32 = 4;
+
+    #[repr(C)]
+    struct FileDispositionInfo {
+        delete_file: u8,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetFileInformationByHandle(file: *mut c_void, class: i32, info: *const c_void, size: u32) -> i32;
+    }
+
+    /// Marks `file` to be deleted as its last handle closes.
+    pub fn delete_on_close(file: &File) -> bool {
+        let info = FileDispositionInfo { delete_file: 1 };
+        // SAFETY: the handle is open for the call and `info` outlives it.
+        unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FILE_DISPOSITION_INFO,
+                (&raw const info).cast(),
+                size_of::<FileDispositionInfo>() as u32,
+            ) != 0
+        }
     }
 }
 
