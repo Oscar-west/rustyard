@@ -71,7 +71,7 @@ The same catalog is open to scripts and AI agents: a built-in **MCP server** for
 
 | System | Runs on | Command |
 |---|---|---|
-| **Windows** | 10 and 11 · x64, Arm64 | `winget install Rustyard.Rustyard` ¹ |
+| **Windows** | 10 and 11 · x64, Arm64 | `irm https://rustyard.store/install.ps1 \| iex` in PowerShell ¹ |
 | **macOS** | 11 or later · Apple silicon, Intel | `brew install --cask rustyardorg/tap/rustyard` |
 | **Arch Linux** | x86-64, ARM64 | `yay -S rustyard-bin` ¹ |
 | **Debian, Ubuntu** | Debian 12+, Ubuntu 22.04+ · x86-64, ARM64 | `sudo apt install ./rustyard_*.deb` ² |
@@ -79,13 +79,13 @@ The same catalog is open to scripts and AI agents: a built-in **MCP server** for
 | **Nix** | Linux x86-64 and ARM64, Apple silicon | `nix profile install github:rustyardorg/rustyard` |
 | **From source** | Rust 1.88 or later | `cargo install --git https://github.com/rustyardorg/rustyard rustyard` ³ |
 
-¹ Not listed yet. Until `winget search Rustyard.Rustyard` or `yay -Ss rustyard-bin` finds it, [download it](#download) instead.<br>
+¹ On Windows the [install script](site/install.ps1) downloads the newest release, checks its SHA-256 and runs `rustyard self install`: Rustyard goes to `%LOCALAPPDATA%\Programs\Rustyard`, the Start menu, Installed apps and your PATH, with no administrator rights. `rustyard self uninstall` or Installed apps removes it. WinGet (`winget install Rustyard.Rustyard`) and the AUR (`yay -S rustyard-bin`) do not list Rustyard yet; until `winget search Rustyard.Rustyard` or `yay -Ss rustyard-bin` finds it, use the script or [download it](#download).<br>
 ² Download the `.deb` or `.rpm` for your CPU from the [latest release](https://github.com/rustyardorg/rustyard/releases/latest) first. On openSUSE: `sudo zypper install --allow-unsigned-rpm ./rustyard-*.rpm`.<br>
 ³ On Linux, install `libxkbcommon-dev` and `libwayland-dev` first.
 
 ### Download
 
-No package manager? Download Rustyard from [rustyard.store](https://rustyard.store/get/), unpack it and run it.
+No package manager? Download Rustyard from [rustyard.store](https://rustyard.store/get/), unpack it and run it. On Windows the zip is the portable option: run `rustyard` from it to try Rustyard, or `rustyard self install` to install that copy as the script does.
 
 <details>
 <summary>Which file to download</summary>
@@ -122,7 +122,8 @@ Paste this into an assistant that can run commands on your computer, such as Cla
 Install Rustyard (https://github.com/rustyardorg/rustyard) on this computer.
 1. Find the operating system, its version and the CPU (x64 or ARM64).
 2. Use the first method that fits:
-   - Windows 10 or 11: winget install Rustyard.Rustyard
+   - Windows 10 or 11, in PowerShell: irm https://rustyard.store/install.ps1 | iex
+     (or winget install Rustyard.Rustyard once WinGet lists it)
    - macOS 11 or later with Homebrew: brew install --cask rustyardorg/tap/rustyard
    - Arch Linux: yay -S rustyard-bin (or paru -S rustyard-bin)
    - Debian 12+ or Ubuntu 22.04+: the .deb for this CPU, then sudo apt install ./<file>.deb
