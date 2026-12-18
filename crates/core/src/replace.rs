@@ -184,6 +184,11 @@ pub fn restore(paths: &Paths, id: &str) -> Result<String> {
     let names = quoted(r.replaces.iter().map(|t| t.command.as_str()));
     r.replaces.clear();
     receipts::save(paths, &r)?;
+    // An unreadable receipt makes sync change nothing; say so, not success.
+    // A PowerShell policy block keeps the success text: it never took over.
+    if let Some(note) = unreadable_note(paths) {
+        return Ok(note);
+    }
     sync(paths)?;
     Ok(format!(
         "In new terminals, {names} opens the original again. {} is still installed.",
@@ -195,18 +200,25 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
 }
 
+/// Why `sync` would leave everything as it is: some receipt does not read.
+fn unreadable_note(paths: &Paths) -> Option<String> {
+    let n = receipts::unreadable(paths);
+    let s = if n == 1 { "" } else { "s" };
+    (n > 0).then(|| {
+        format!(
+            "{n} receipt{s} in {} could not be read, so the old names were left as they are.",
+            paths.receipts.display()
+        )
+    })
+}
+
 /// Bring the generated files and profiles in line with the receipts.
 /// Returns why replacing cannot take effect yet, if the system prevents it.
 pub fn sync(paths: &Paths) -> Result<Option<String>> {
     // A receipt that fails to parse would look like a takeover that is gone,
     // so nothing changes until every receipt reads.
-    let n = receipts::unreadable(paths);
-    if n > 0 {
-        let s = if n == 1 { "" } else { "s" };
-        return Ok(Some(format!(
-            "{n} receipt{s} in {} could not be read, so the old names were left as they are.",
-            paths.receipts.display()
-        )));
+    if let Some(note) = unreadable_note(paths) {
+        return Ok(Some(note));
     }
     let takeovers: Vec<Takeover> = receipts::load_all(paths).into_iter().flat_map(|r| r.replaces).collect();
     let mut blocked = None;
