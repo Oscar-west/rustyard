@@ -151,3 +151,117 @@ fn a_hidden_profile_can_be_edited_and_stays_hidden() {
     assert_eq!(names_in(&dir), ["profile.ps1"]);
     fs::remove_dir_all(dir).ok();
 }
+
+/// Runs `icacls` on `dir` with `args`; true when it succeeded.
+#[cfg(windows)]
+fn icacls(dir: &Path, args: &[&str]) -> bool {
+    std::process::Command::new("icacls")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Root ignores file modes, so tests that rely on them cannot run as root.
+#[cfg(unix)]
+fn is_root() -> bool {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_refuses_new_files_still_gets_the_profile_written_in_place() {
+    let dir = crate::archive::tests::temp_dir("profile-nocreate");
+    let file = dir.join("rc");
+    fs::write(&file, "old\n").unwrap();
+    // Everyone may not add files to the folder; the profile itself stays writable.
+    assert!(icacls(&dir, &["/deny", "*S-1-1-0:(WD)"]));
+
+    let r = write_profile(&file, b"new\n").map_err(|e| e.to_string());
+    let bytes = fs::read(&file);
+
+    let restored = icacls(&dir, &["/remove:d", "*S-1-1-0"]);
+    fs::remove_dir_all(&dir).ok();
+
+    assert!(restored, "could not remove the deny entry on {}", dir.display());
+    assert_eq!(r, Ok(()));
+    assert_eq!(bytes.unwrap(), b"new\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_folder_still_gets_the_profile_written_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    if is_root() {
+        eprintln!("skipped: root ignores file modes");
+        return;
+    }
+    let dir = crate::archive::tests::temp_dir("profile-rodir");
+    let file = dir.join("rc");
+    fs::write(&file, "old\n").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let r = write_profile(&file, b"new\n").map_err(|e| e.to_string());
+    let bytes = fs::read(&file);
+
+    let restored = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
+    fs::remove_dir_all(&dir).ok();
+
+    restored.unwrap();
+    assert_eq!(r, Ok(()));
+    assert_eq!(bytes.unwrap(), b"new\n");
+}
+
+#[test]
+fn a_profile_that_cannot_be_written_errors_with_its_name_and_stays_unchanged() {
+    let dir = crate::archive::tests::temp_dir("profile-rofile");
+    let file = dir.join("rc");
+    let original = b"export A=1\n";
+    fs::write(&file, original).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if is_root() {
+            eprintln!("skipped: root ignores file modes");
+            fs::remove_dir_all(&dir).ok();
+            return;
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let mut p = fs::metadata(&file).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&file, p).unwrap();
+    }
+
+    let r = write_profile(&file, b"export B=2\n").map_err(|e| e.to_string());
+    let bytes = fs::read(&file);
+    let names = names_in(&dir);
+
+    // Make everything in the folder writable again so it can be removed.
+    for e in fs::read_dir(&dir).unwrap() {
+        let path = e.unwrap().path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).ok();
+        }
+        #[cfg(not(unix))]
+        if let Ok(m) = fs::metadata(&path) {
+            let mut p = m.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(false);
+            fs::set_permissions(&path, p).ok();
+        }
+    }
+    fs::remove_dir_all(&dir).ok();
+
+    let err = r.expect_err("writing a read-only profile should fail");
+    assert_eq!(bytes.unwrap(), original);
+    assert_eq!(names, ["rc"]);
+    assert!(err.contains("rc"), "error does not name the profile: {err}");
+}
