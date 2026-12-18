@@ -102,6 +102,8 @@ fn other_names_are_not_setup_programs() {
 
 #[test]
 fn a_setup_directory_does_not_make_a_setup_program() {
+    // A backslash is a path separator only on Windows.
+    #[cfg(windows)]
     assert!(!is_setup_program(Path::new(r"C:\setup\rustyard.exe")));
     assert!(!is_setup_program(Path::new("/tmp/setup/rustyard")));
     assert!(!is_setup_program(&Path::new("setup").join("rustyard.exe")));
