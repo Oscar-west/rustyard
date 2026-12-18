@@ -495,4 +495,24 @@ pub(crate) mod tests {
         assert!(!symlink_target_ok(Path::new("a/link"), Path::new("/etc/passwd")));
         assert!(!symlink_target_ok(Path::new("a/link"), Path::new("../../x")));
     }
+
+    #[test]
+    fn a_corrupt_archive_is_not_a_write_failure() {
+        let dir = temp_dir("corrupt");
+        let mut w = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        w.start_file("app/tool.exe", opts).unwrap();
+        w.write_all(b"GOODDATA").unwrap();
+        let mut bytes = w.finish().unwrap().into_inner();
+        // Flip stored bytes so the CRC no longer matches.
+        let at = bytes.windows(8).position(|x| x == b"GOODDATA").unwrap();
+        bytes[at] = b'B';
+        fs::write(dir.join("bad.zip"), bytes).unwrap();
+        let err = extract(&dir.join("bad.zip"), Format::Zip, &dir.join("x")).unwrap_err();
+        fs::remove_dir_all(&dir).ok();
+        assert!(
+            err.0.starts_with("could not extract"),
+            "corrupt archive reported as: {err}"
+        );
+    }
 }
