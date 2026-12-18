@@ -219,6 +219,9 @@ fn build(index: &Path, out: &Path, web: Option<&Path>) -> rustyard_core::Result<
         std::fs::create_dir_all(file.parent().expect("site files are in a folder"))?;
         std::fs::write(file, bytes)?;
     }
+    for (name, svg) in star_chart_files(&own_star_times(), unix_now()) {
+        std::fs::write(out.join(name), svg)?;
+    }
     Ok(pages.len())
 }
 
@@ -1014,6 +1017,19 @@ fn about_page(index: &Index) -> String {
         );
     }
     body.push_str("</ul>\n");
+    let list = own_contributors();
+    let thanks = contributors(&list);
+    if !thanks.is_empty() {
+        let links: Vec<String> = thanks
+            .iter()
+            .map(|l| format!(r#"<a {TO_REPO} href="https://github.com/{l}">{l}</a>"#))
+            .collect();
+        let _ = writeln!(
+            body,
+            r#"<section class="block"><h2>Thank you</h2><p class="intro">To everyone who added an app or a fix: {}.</p></section>"#,
+            links.join(", ")
+        );
+    }
     body.push_str(ARTWORK);
     let mut graph = vec![json!({
         "@type": "AboutPage",
@@ -1042,6 +1058,28 @@ fn about_page(index: &Index) -> String {
 /// The visitor's browser never asks GitHub.
 fn own_stars() -> Option<u64> {
     std::env::var("RUSTYARD_STARS").ok()?.trim().parse().ok()
+}
+
+/// GitHub logins of Rustyard's contributors, most commits first. The Site
+/// workflow saves them to the file `RUSTYARD_CONTRIBUTORS` names, one a line.
+fn own_contributors() -> String {
+    std::env::var_os("RUSTYARD_CONTRIBUTORS")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// The people outside the team to thank: no team members, no bots, and only
+/// logins GitHub could have given, so each one is safe in a link.
+fn contributors(list: &str) -> Vec<&str> {
+    list.lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !l.ends_with("-bot")
+                && !PEOPLE.iter().any(|p| p.login.eq_ignore_ascii_case(l))
+        })
+        .collect()
 }
 
 /// When each of Rustyard's stars was given, as Unix seconds, oldest first.
@@ -1192,6 +1230,43 @@ fn star_chart(times: &[i64], now: i64) -> String {
     svg
 }
 
+/// The star chart as files of its own, `stars-dark.svg` and `stars-light.svg`,
+/// for the README. GitHub's image proxy keeps them no longer than the
+/// Pages cache allows, so the README's chart follows each hourly build.
+fn star_chart_files(times: &[i64], now: i64) -> Vec<(&'static str, String)> {
+    let chart = star_chart(times, now);
+    let Some((open, rest)) = chart.split_once('>') else {
+        return Vec::new();
+    };
+    let open = open.replacen(
+        "<svg ",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="222" "#,
+        1,
+    );
+    [
+        ("stars-dark.svg", "#302e2a", "#a8a39a", "#f0814a", "#f2efe8"),
+        ("stars-light.svg", "#efece3", "#6b6a65", "#c2410c", "#2b2a27"),
+    ]
+    .into_iter()
+    .map(|(name, line, muted, chart, head)| {
+        let style = format!(
+            r#"<style>.sh-grid{{stroke:{line}}}.sh-axis{{fill:{muted};font:11px {SVG_FONT}}}.sh-area{{fill:#fd5501;fill-opacity:0.1}}.sh-line{{fill:none;stroke:{chart};stroke-width:2;stroke-linejoin:round;stroke-linecap:round}}.sh-end{{fill:{chart}}}.sh-total{{fill:{head};font:600 13px {SVG_FONT}}}.sh-hit{{fill:transparent}}</style>"#
+        );
+        (name, format!("{open}>{style}{rest}\n"))
+    })
+    .collect()
+}
+
+/// Geist can't load inside an image on GitHub, so the files use the system's
+/// own sans.
+const SVG_FONT: &str = r#"-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif"#;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 /// Where to read about and add to the project, for the closing pitch and the
 /// footer.
 fn project_links() -> String {
@@ -1204,10 +1279,7 @@ fn project_links() -> String {
 /// Empty when the build has no star times.
 fn star_history() -> String {
     let times = own_star_times();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let chart = star_chart(&times, now);
+    let chart = star_chart(&times, unix_now());
     if chart.is_empty() {
         return String::new();
     }
@@ -1250,7 +1322,6 @@ fn layout(title: &str, description: &str, path: &str, body: &str) -> String {
     let (nav_apps, nav_alt, nav_agents, nav_about) =
         (here("apps"), here("alternatives"), here("agents"), here("about"));
     let home_class = if path.is_empty() { r#" class="home""# } else { "" };
-    let search_icon = icon("search");
     let (gh, links) = (github_mark(), project_links());
     format!(
         r##"<!doctype html>
@@ -1280,7 +1351,6 @@ fn layout(title: &str, description: &str, path: &str, body: &str) -> String {
 <div class="top-in">
 <a class="brand" href="/"><img src="/favicon.png" width="36" height="36" alt=""><span>rustyard</span></a>
 <nav aria-label="Main"><a href="/#apps"{nav_apps}>Apps</a><a href="/alternatives/"{nav_alt}>Alternatives</a><a href="/agents/"{nav_agents}>For agents</a><a href="/about/"{nav_about}>About</a></nav>
-<form class="find" role="search" action="/" method="get"><label class="sr" for="find">Search apps</label>{search_icon}<input id="find" name="q" type="search" placeholder="Search apps" autocomplete="off"></form>
 <div class="actions"><button class="theme-toggle" type="button" aria-label="Switch to dark mode" hidden>{THEME_ICONS}</button><a class="star-split" {TO_REPO} href="{REPO}" aria-label="Star Rustyard on GitHub{count}"><span class="s">{gh}Star</span>{nav_count}</a><a class="button" href="/get/">Get<span class="long"> Rustyard</span></a></div>
 </div>
 </header>
@@ -1720,15 +1790,13 @@ fn badges(index: &Index, apps: usize) -> String {
     out
 }
 
-/// The catalog in four numbers, all from the index and the star count.
-fn stats(index: &Index, apps: usize) -> String {
+/// The catalog in three numbers: apps, systems and the star count.
+fn stats(apps: usize) -> String {
     let mut out = format!(
         r##"<section class="stats shelf wrap" aria-label="The catalog in numbers"><div class="stat-row">
-<a class="stat" href="#apps"><span class="big">{apps}</span><span>apps in the catalog</span></a>
-<a class="stat" href="/alternatives/"><span class="big">{programs}</span><span>programs with a Rust alternative</span></a>
+<a class="stat" href="#apps"><span class="big">{apps}</span><span>Rust apps you can install</span></a>
 <div class="stat"><span class="big">{systems}</span><span>systems: Windows, Mac and Linux</span></div>
 "##,
-        programs = replaced_programs(index),
         systems = Os::ALL.len(),
     );
     if let Some(n) = own_stars() {
@@ -1860,13 +1928,18 @@ fn home(index: &Index) -> String {
 <h2 id="apps-title">The catalog,<br><span>filtered your way.</span></h2>
 <p class="safe">{SAFETY}</p>
 <div class="filters">
-<div class="chips" role="group" aria-label="Category"><button type="button" data-category="" aria-pressed="true">All<span class="n">{n}</span></button>"##,
+<div class="bar">
+<form class="filter" role="search" action="/#apps" method="get"><label class="sr" for="filter">Search the catalog</label>{search}<input id="filter" name="q" type="search" placeholder="Search apps, or a program you use" autocomplete="off"></form>
+<div class="chips os" role="group" aria-label="Works on"><button type="button" data-os="" aria-pressed="true">Any system</button><button type="button" data-os="windows" aria-pressed="false">Windows</button><button type="button" data-os="macos" aria-pressed="false">Mac</button><button type="button" data-os="linux" aria-pressed="false">Linux</button></div>
+<label class="sort">Sort <select id="sort"><option value="">Best match</option><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name</option></select></label>
+</div>
+<div class="chips cats" role="group" aria-label="Category"><button type="button" data-category="" aria-pressed="true">All<span class="n">{n}</span></button>"##,
         rust_r = asset("art/rust-r.svg"),
         search = icon("search"),
         arrow = icon("arrow"),
         popular = popular(index, n, today()),
         band = asset("art/band.svg"),
-        stats = stats(index, n),
+        stats = stats(n),
         see = see_it(index),
         swaps = swaps(index),
     );
@@ -1881,8 +1954,6 @@ fn home(index: &Index) -> String {
     let _ = write!(
         body,
         r#"</div>
-<div class="tools"><div class="chips os" role="group" aria-label="Works on"><button type="button" data-os="" aria-pressed="true">Any system</button><button type="button" data-os="windows" aria-pressed="false">Windows</button><button type="button" data-os="macos" aria-pressed="false">Mac</button><button type="button" data-os="linux" aria-pressed="false">Linux</button></div>
-<label class="sort">Sort <select id="sort"><option value="">Best match</option><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name</option></select></label></div>
 </div>
 <p id="count" class="shown" aria-live="polite">{n} applications</p>
 <div class="grid" id="grid">
@@ -2866,9 +2937,10 @@ mod tests {
             "the badges sit between the install command and the version line"
         );
         assert!(html.contains(&format!(
-            r#"<span class="big">{}</span><span>programs with a Rust alternative</span>"#,
-            replaced_programs(&index)
+            r#"<span class="big">{}</span><span>Rust apps you can install</span>"#,
+            index.apps.len()
         )));
+        assert!(!html.contains("programs with a Rust alternative"));
         assert!(html.contains(&format!(
             r#"srcset="{}"><img src="{}""#,
             asset("art/hero.png"),
@@ -2876,6 +2948,15 @@ mod tests {
         )));
         assert!(html.contains(r#"loading="lazy" decoding="async" alt="Containers labelled"#));
         assert!(html.contains("<h2 id=\"apps-title\">The catalog,<br><span>filtered your way.</span></h2>"));
+        let bar = &html[html.find(r#"<div class="bar">"#).unwrap()..html.find(r#"id="count""#).unwrap()];
+        assert!(
+            bar.contains(r#"<input id="filter" name="q" type="search""#),
+            "the catalog has a search of its own"
+        );
+        assert!(
+            !html.contains(r#"class="find""#),
+            "the header is the same on every page, with no search"
+        );
         assert!(
             html.contains(r#"<button id="more" class="button big quiet" type="button" hidden>Show more</button>"#),
             "the catalog shows a page of apps at a time"
@@ -3005,6 +3086,12 @@ mod tests {
                 assert!(served, "{path} shows /{name}");
             }
         }
+    }
+
+    #[test]
+    fn contributors_leave_out_the_team_and_bots() {
+        let list = "byggmesterPRO\nMSKRE\nsemantic-release-bot\ndependabot[bot]\nDamienDrash\n\nerkamyaman\n<script>\n";
+        assert_eq!(contributors(list), ["DamienDrash", "erkamyaman"]);
     }
 
     #[test]
@@ -3324,5 +3411,23 @@ mod tests {
         assert!(svg.contains("<title>329 stars by Dec 18, 15:00 UTC</title>"));
         assert_eq!(round_step(83), 100);
         assert_eq!(round_step(3), 5);
+    }
+
+    #[test]
+    fn star_chart_files_stand_alone_in_both_themes() {
+        assert!(star_chart_files(&[], 0).is_empty());
+        let first = unix_time("2026-12-17T09:00:00Z").unwrap();
+        let files = star_chart_files(&[first, first + 60], first + 3600);
+        let names: Vec<_> = files.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["stars-dark.svg", "stars-light.svg"]);
+        for (_, svg) in &files {
+            assert!(svg.starts_with(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="222" viewBox="0 0 640 222""#
+            ));
+            assert!(svg.contains(".sh-hit{fill:transparent}"));
+            assert!(svg.contains(">2</text>"));
+            assert!(svg.trim_end().ends_with("</svg>"));
+        }
+        assert!(files[0].1.contains("#f2efe8") && files[1].1.contains("#2b2a27"));
     }
 }
