@@ -851,3 +851,120 @@ fn r2_failed_marker_write_leaves_path_changed_and_unowned() {
         sys.path
     );
 }
+
+// ---- falsifier round 3 (appended to crates/core/src/self_install/tests.rs) ----
+
+/// Rustyard added its (expanded) entry; later the user adds their own
+/// `%LOCALAPPDATA%\Programs\Rustyard`. Uninstall must take away only the
+/// entry it added; the user's own unexpanded entry was never Rustyard's.
+#[test]
+fn r3_uninstall_keeps_the_users_unexpanded_entry_beside_its_own() {
+    let (dir, paths, from) = setup("r3-both", b"x");
+    let home = home_text(&paths);
+    let local = paths
+        .own_home
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut sys = Fake::with_vars(r"C:\Windows", &[("LOCALAPPDATA", &local)]);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path, format!(r"C:\Windows;{home}"));
+    // The user adds their own entry through a variable.
+    sys.path = format!(r"C:\Windows;{home};%LOCALAPPDATA%\Programs\Rustyard");
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(
+        sys.path, r"C:\Windows;%LOCALAPPDATA%\Programs\Rustyard",
+        "uninstall removed the user's own unexpanded entry"
+    );
+}
+
+/// The PATH write fails after the marker is written: no marker stays behind.
+struct FailPathWrite(Fake);
+
+impl System for FailPathWrite {
+    fn set_uninstall_entry(&mut self, v: &[(&'static str, Value)]) -> crate::Result<()> {
+        self.0.set_uninstall_entry(v)
+    }
+    fn remove_uninstall_entry(&mut self) -> crate::Result<()> {
+        self.0.remove_uninstall_entry()
+    }
+    fn user_path(&self) -> crate::Result<String> {
+        self.0.user_path()
+    }
+    fn set_user_path(&mut self, _: &str) -> crate::Result<()> {
+        Err(crate::Error::new("access denied"))
+    }
+}
+
+#[test]
+fn r3_failed_path_write_leaves_no_marker() {
+    let (dir, paths, from) = setup("r3-fail-path", b"x");
+    let mut sys = FailPathWrite(Fake::with_path(r"C:\Windows"));
+    let r = install_with(&paths, "1.2.3", &from, &mut sys);
+    let marker = paths.own_home.join(".added-to-path").exists();
+    std::fs::remove_dir_all(dir).ok();
+    assert!(r.is_err());
+    assert!(!marker, "marker left after a failed PATH write");
+    assert_eq!(sys.0.path, r"C:\Windows");
+}
+
+/// Crash after the marker, before the PATH write; reinstall then uninstall.
+struct CrashBeforePathWrite(Fake);
+
+impl System for CrashBeforePathWrite {
+    fn set_uninstall_entry(&mut self, v: &[(&'static str, Value)]) -> crate::Result<()> {
+        self.0.set_uninstall_entry(v)
+    }
+    fn remove_uninstall_entry(&mut self) -> crate::Result<()> {
+        self.0.remove_uninstall_entry()
+    }
+    fn user_path(&self) -> crate::Result<String> {
+        self.0.user_path()
+    }
+    fn set_user_path(&mut self, _: &str) -> crate::Result<()> {
+        panic!("killed before the PATH write");
+    }
+}
+
+#[test]
+fn r3_crash_before_path_write_then_reinstall_and_uninstall() {
+    let (dir, paths, from) = setup("r3-crash-before", b"x");
+    let before = r"C:\Windows";
+    let mut crashing = CrashBeforePathWrite(Fake::with_path(before));
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = install_with(&paths, "1.2.3", &from, &mut crashing);
+    }));
+    assert!(crashed.is_err());
+    // Uninstall straight after the crash: marker, no entry.
+    let mut sys = crashing.0.clone();
+    uninstall_with(&paths, &mut sys).unwrap();
+    assert_eq!(sys.path, before);
+    // Install again, then uninstall: the entry is owned and goes.
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let home = home_text(&paths);
+    assert_eq!(sys.path, format!(r"{before};{home}"));
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before);
+}
+
+/// Windows' own expansion: read-only. Known variable filled in, unknown kept.
+#[cfg(windows)]
+#[test]
+fn r3_registry_expand_known_and_unknown() {
+    let reg = Registry::real();
+    let local = std::env::var("LOCALAPPDATA").unwrap();
+    assert_eq!(
+        reg.expand(r"%LOCALAPPDATA%\Programs\Rustyard"),
+        format!(r"{local}\Programs\Rustyard")
+    );
+    assert_eq!(reg.expand(r"%NO_SUCH_VAR_R3%\x"), r"%NO_SUCH_VAR_R3%\x");
+    assert_eq!(reg.expand(""), "");
+    assert_eq!(reg.expand("%"), "%");
+    let long = "a".repeat(40_000);
+    assert_eq!(reg.expand(&long), long);
+}
