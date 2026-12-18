@@ -470,6 +470,9 @@ fn retired(t: &Takeover) -> String {
 }
 
 #[cfg(test)]
+mod profile_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
