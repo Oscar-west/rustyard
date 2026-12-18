@@ -452,8 +452,10 @@ pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Remova
     receipts::delete(paths, &r.id)?;
     settle(paths, &r.id);
     if !r.replaces.is_empty() {
-        // The old names still open the removed program: say so.
-        if let Some(note) = crate::replace::unreadable_note(paths) {
+        // `sync` changes nothing while a receipt is unreadable, so take out
+        // only this app's names, or they would open the removed program.
+        if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
+            crate::replace::release(paths, &r.replaces)?;
             out.message = Some(match out.message.take() {
                 Some(m) => format!("{m} {note}"),
                 None => note,

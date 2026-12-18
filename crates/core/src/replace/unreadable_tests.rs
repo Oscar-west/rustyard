@@ -386,3 +386,36 @@ fn a_missing_receipts_folder_has_no_unreadable_receipts() {
     assert!(receipts::unreadable(&paths).is_empty());
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn a_profile_keeps_the_load_line_until_the_last_name_goes() {
+    const ABOVE: &str = "# mine\r\nexport A=1\n";
+    const BELOW: &str = "\n# also mine\r\nexport B=2";
+    for family in FAMILIES {
+        let (dir, paths) = paths_in("release-profile");
+        let file = dir.join("profile");
+        fs::write(&file, ABOVE).unwrap();
+        let profiles = [Profile {
+            family,
+            file: file.clone(),
+        }];
+        let (ls, cat) = (takeover("ls", Mode::Redirect), takeover("cat", Mode::Retire));
+        write(&paths, &[ls.clone(), cat.clone()], &profiles).unwrap();
+        let line = load_line(family, &generated(&paths, family));
+        let loaded = format!("{ABOVE}{line}\n{BELOW}");
+        fs::write(&file, &loaded).unwrap();
+
+        release_in(&paths, &[ls], &profiles).unwrap();
+        assert!(
+            generated(&paths, family).exists(),
+            "{family:?}: `cat` is still taken over"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), loaded, "{family:?}");
+
+        release_in(&paths, &[cat], &profiles).unwrap();
+        assert!(!generated(&paths, family).exists(), "{family:?}");
+        let own = format!("{ABOVE}{BELOW}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), own, "{family:?}");
+        fs::remove_dir_all(dir).ok();
+    }
+}

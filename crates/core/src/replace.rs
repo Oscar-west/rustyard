@@ -14,7 +14,7 @@ use crate::paths::Paths;
 use crate::pkgmgr::which;
 use crate::receipts::{self, Method, Receipt};
 use crate::registry::App;
-use crate::{Error, Result, bail};
+use crate::{Error, Result, bail, io_at};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -202,10 +202,21 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
 
 /// Why `sync` would leave everything as it is: some receipt does not read.
 pub fn unreadable_note(paths: &Paths) -> Option<String> {
+    unreadable_names(paths).map(|what| format!("{what}, so the old names were left as they are."))
+}
+
+/// What uninstalling `app_name` says when [`release`] did the work because
+/// some other receipt does not read.
+pub(crate) fn uninstall_note(paths: &Paths, app_name: &str) -> Option<String> {
+    unreadable_names(paths).map(|what| format!("{what}, so only the old names of {app_name} were given back."))
+}
+
+/// The start of a sentence on which receipts could not be read, if any.
+fn unreadable_names(paths: &Paths) -> Option<String> {
     let files = receipts::unreadable(paths);
     if files.contains(&paths.receipts) {
         return Some(format!(
-            "The receipts folder {} could not be read, so the old names were left as they are.",
+            "The receipts folder {} could not be read",
             paths.receipts.display()
         ));
     }
@@ -218,7 +229,7 @@ pub fn unreadable_note(paths: &Paths) -> Option<String> {
         .collect();
     (n > 0).then(|| {
         format!(
-            "{n} receipt{s} in {} could not be read ({}), so the old names were left as they are.",
+            "{n} receipt{s} in {} could not be read ({})",
             paths.receipts.display(),
             names.join(", ")
         )
@@ -235,8 +246,8 @@ fn is_native(family: Family) -> bool {
 }
 
 /// Whether the generated scripts differ from the receipts, so `sync` has work.
-/// An uninstall while some receipt was unreadable leaves the old name opening
-/// a removed program, and no receipt remembers it; only the script shows it.
+/// Uninstall takes its own names out, so this repairs what earlier versions
+/// left behind, and scripts that an update or a restore could not change.
 /// False while a receipt is unreadable, when `sync` would change nothing.
 pub fn behind(paths: &Paths) -> bool {
     if !receipts::unreadable(paths).is_empty() {
@@ -278,6 +289,62 @@ pub fn sync(paths: &Paths) -> Result<Option<String>> {
     }
     write(paths, &takeovers, &profiles)?;
     Ok(blocked)
+}
+
+/// Take exactly the names in `gone` out of the generated scripts, also while
+/// some receipt is unreadable and `sync` would change nothing. Every other
+/// line stays byte for byte: it may belong to the unreadable receipt.
+pub(crate) fn release(paths: &Paths, gone: &[Takeover]) -> Result<()> {
+    let profiles: Vec<Profile> = if paths.isolated {
+        Vec::new()
+    } else {
+        profiles_here().into_iter().map(|(p, _)| p).collect()
+    };
+    release_in(paths, gone, &profiles)
+}
+
+fn release_in(paths: &Paths, gone: &[Takeover], profiles: &[Profile]) -> Result<()> {
+    for family in [Family::Sh, Family::Fish, Family::PowerShell] {
+        let file = generated(paths, family);
+        let old = match fs::read_to_string(&file) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_at("read", &file)(e)),
+        };
+        let new = without(family, &old, gone);
+        if new.lines().any(|l| l.starts_with(keyword(family))) {
+            if new != old {
+                receipts::write_atomic(&file, new.as_bytes())?;
+            }
+            continue;
+        }
+        fs::remove_file(&file)?;
+        for p in profiles.iter().filter(|p| p.family == family) {
+            edit_profile(&p.file, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// `script` without the lines that take over the names in `gone`. Matched by
+/// name, since after an update the script may still hold an older program.
+fn without(family: Family, script: &str, gone: &[Takeover]) -> String {
+    let mut dropped: Vec<String> = gone.iter().map(|t| opening(family, &t.command)).collect();
+    if family == Family::PowerShell {
+        let helpers: Vec<String> = script
+            .lines()
+            .filter_map(|l| {
+                let target = dropped.iter().find_map(|o| l.strip_prefix(o.as_str()))?;
+                let (name, _) = target.strip_prefix('\'')?.split_once('\'')?;
+                name.starts_with(HELPER).then(|| helper_opening(name))
+            })
+            .collect();
+        dropped.extend(helpers);
+    }
+    script
+        .split_inclusive('\n')
+        .filter(|l| !dropped.iter().any(|o| l.starts_with(o.as_str())))
+        .collect()
 }
 
 /// What the user can run to let their own PowerShell profile load.
@@ -633,6 +700,35 @@ fn load_line(family: Family, file: &Path) -> String {
     }
 }
 
+/// How every line that takes over a name starts. Nothing else in that
+/// family's script starts like this.
+fn keyword(family: Family) -> &'static str {
+    match family {
+        Family::Sh => "alias ",
+        Family::Fish => "function ",
+        Family::PowerShell => "Set-Alias -Name ",
+    }
+}
+
+/// The line that takes over `command`, up to what it opens. It ends after
+/// the whole name, so `l` is not found in the line of `ls`.
+fn opening(family: Family, command: &str) -> String {
+    let start = keyword(family);
+    match family {
+        Family::Sh => format!("{start}{command}="),
+        Family::Fish => format!("{start}{command}; "),
+        Family::PowerShell => format!("{start}{} -Value ", ps_quote(command)),
+    }
+}
+
+/// PowerShell aliases take no arguments, so each retired name there has a
+/// numbered function that says what to use instead.
+const HELPER: &str = "__rustyard_retired_";
+
+fn helper_opening(name: &str) -> String {
+    format!("function global:{name} {{ ")
+}
+
 fn script(family: Family, takeovers: &[Takeover]) -> String {
     let mut s = String::new();
     match family {
@@ -655,7 +751,7 @@ fn script(family: Family, takeovers: &[Takeover]) -> String {
                         sh_quote(&t.new_name())
                     ),
                 };
-                s.push_str(&format!("alias {}={}\n", t.command, sh_quote(&value)));
+                s.push_str(&format!("{}{}\n", opening(family, &t.command), sh_quote(&value)));
             }
         }
         Family::Fish => {
@@ -668,7 +764,7 @@ fn script(family: Family, takeovers: &[Takeover]) -> String {
                     Mode::Redirect => format!("{} $argv", fish_quote(&t.program)),
                     Mode::Retire => format!("echo {} >&2; return 127", fish_quote(&retired(t))),
                 };
-                s.push_str(&format!("function {}; {body}; end\n", t.command));
+                s.push_str(&format!("{}{body}; end\n", opening(family, &t.command)));
             }
         }
         Family::PowerShell => {
@@ -684,18 +780,20 @@ fn script(family: Family, takeovers: &[Takeover]) -> String {
                 let target = match t.mode {
                     Mode::Redirect => ps_quote(&t.program),
                     Mode::Retire => {
+                        let name = format!("{HELPER}{i}");
                         s.push_str(&format!(
-                            "function global:__rustyard_retired_{i} {{ Write-Host {} }}\n",
+                            "{}Write-Host {} }}\n",
+                            helper_opening(&name),
                             ps_quote(&retired(t))
                         ));
-                        format!("'__rustyard_retired_{i}'")
+                        ps_quote(&name)
                     }
                 };
                 // Names such as `ls` are built-in aliases that must keep
                 // the AllScope option to be changed at all.
                 s.push_str(&format!(
-                    "Set-Alias -Name {} -Value {target} -Option AllScope -Scope Global -Force\n",
-                    ps_quote(&t.command)
+                    "{}{target} -Option AllScope -Scope Global -Force\n",
+                    opening(family, &t.command)
                 ));
             }
         }

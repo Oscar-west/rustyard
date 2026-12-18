@@ -364,10 +364,7 @@ fn install_one(ctx: &Ctx, id: &str, yes: bool, verb: &str) -> Result<bool> {
         return Ok(false);
     }
     let Installed { receipt: r, note } = install::execute(&plan, app, &ctx.host, &ctx.paths, true, &mut progress)?;
-    // The install worked; only the old names are behind.
-    if let Some(n) = note {
-        eprintln!("warning: {n}");
-    }
+    warn_of(note);
     let first = installed.is_none() && !matches!(r.method, Method::Assisted { .. });
     if let Method::Package { manager, .. } = &r.method {
         println!("{} is installed and up to date in {}.", r.name, manager.label());
@@ -410,6 +407,13 @@ fn install_one(ctx: &Ctx, id: &str, yes: bool, verb: &str) -> Result<bool> {
         ask_for_a_star(ctx);
     }
     Ok(true)
+}
+
+/// Prints an install's note. The install worked; only the old names are behind.
+fn warn_of(note: Option<String>) {
+    if let Some(n) = note {
+        eprintln!("warning: {n}");
+    }
 }
 
 fn ask_for_a_star(ctx: &Ctx) {
@@ -687,9 +691,7 @@ pub fn run(cmd: Command) -> Result<()> {
                         match install::execute(&plan, app, &ctx.host, &ctx.paths, false, &mut |_| {}) {
                             Ok(Installed { receipt: r, note }) => {
                                 println!("{} updated to {}.", r.name, version::display(&r.version));
-                                if let Some(n) = note {
-                                    eprintln!("warning: {n}");
-                                }
+                                warn_of(note);
                             }
                             Err(e) => eprintln!("{}: {e}", u.name),
                         }

@@ -3,6 +3,7 @@ use crate::pkgmgr::Manager;
 use crate::{Result, bail, registry};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,6 +75,40 @@ fn current_registry_url<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<
     })
 }
 
+/// Copies `bytes` beside `config` as config.toml.bad, or .bad2, .bad3 and so
+/// on when that name holds something else: a kept file is never replaced.
+/// Returns the file that holds them, or the one that could not be used.
+fn keep(config: &Path, bytes: &[u8]) -> std::result::Result<PathBuf, (PathBuf, std::io::Error)> {
+    use std::io::Write;
+    let mut n = 1;
+    loop {
+        let bad = config.with_extension(if n == 1 {
+            "toml.bad".to_string()
+        } else {
+            format!("toml.bad{n}")
+        });
+        // `create_new` cannot overwrite a file that appeared meanwhile.
+        match std::fs::File::create_new(&bad) {
+            Ok(mut f) => {
+                let written = f.write_all(bytes).and_then(|()| f.sync_all());
+                drop(f);
+                if let Err(e) = written {
+                    // Half a copy would only take up the name.
+                    let _ = std::fs::remove_file(&bad);
+                    return Err((bad, e));
+                }
+                return Ok(bad);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match std::fs::read(&bad) {
+                Ok(kept) if kept == bytes => return Ok(bad),
+                Ok(_) => n += 1,
+                Err(e) => return Err((bad, e)),
+            },
+            Err(e) => return Err((bad, e)),
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
@@ -114,9 +149,8 @@ impl Config {
         }
         // Keep what the user wrote, so the next save cannot lose it.
         // Defaults still load if this copy fails, but are never saved.
-        let bad = paths.config_file.with_extension("toml.bad");
-        match std::fs::write(&bad, &bytes) {
-            Ok(()) => {
+        match keep(&paths.config_file, &bytes) {
+            Ok(bad) => {
                 let note = format!(
                     "Your settings in {} could not be read, so Rustyard started with default settings. \
                      Your file was kept as {}.",
@@ -125,7 +159,7 @@ impl Config {
                 );
                 (Config::default(), Some(note))
             }
-            Err(e) => {
+            Err((bad, e)) => {
                 let note = format!(
                     "Your settings in {} could not be read, so Rustyard is using default settings. \
                      Changes to settings will not be saved, because your file could not be copied to {} ({e}). \
