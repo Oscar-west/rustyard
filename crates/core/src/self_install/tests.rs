@@ -1,0 +1,554 @@
+use super::*;
+use crate::archive::tests::temp_dir;
+use crate::paths::Paths;
+#[cfg(windows)]
+use crate::start_menu;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The registry and the user PATH, in memory.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Fake {
+    entry: Option<Vec<(&'static str, Value)>>,
+    path: String,
+    path_writes: usize,
+}
+
+impl Fake {
+    fn with_path(path: &str) -> Fake {
+        Fake {
+            path: path.to_owned(),
+            ..Fake::default()
+        }
+    }
+}
+
+impl System for Fake {
+    fn set_uninstall_entry(&mut self, values: &[(&'static str, Value)]) -> crate::Result<()> {
+        self.entry = Some(values.to_vec());
+        Ok(())
+    }
+
+    fn remove_uninstall_entry(&mut self) -> crate::Result<()> {
+        self.entry = None;
+        Ok(())
+    }
+
+    fn user_path(&self) -> crate::Result<String> {
+        Ok(self.path.clone())
+    }
+
+    fn set_user_path(&mut self, value: &str) -> crate::Result<()> {
+        self.path = value.to_owned();
+        self.path_writes += 1;
+        Ok(())
+    }
+}
+
+fn exe_name() -> &'static str {
+    if cfg!(windows) { "rustyard.exe" } else { "rustyard" }
+}
+
+/// A fresh home and a downloaded Rustyard that holds `content`.
+fn setup(tag: &str, content: &[u8]) -> (PathBuf, Paths, PathBuf) {
+    let dir = temp_dir(tag);
+    let paths = Paths::under(dir.join("home"));
+    let download = dir.join("Downloads").join("rustyard-zip");
+    std::fs::create_dir_all(&download).unwrap();
+    let from = download.join(exe_name());
+    std::fs::write(&from, content).unwrap();
+    (dir, paths, from)
+}
+
+fn home_text(paths: &Paths) -> String {
+    paths.own_home.to_string_lossy().into_owned()
+}
+
+fn as_map(values: &[(&'static str, Value)]) -> BTreeMap<&'static str, Value> {
+    values.iter().cloned().collect()
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.to_owned())
+}
+
+fn entries(path: &str) -> Vec<&str> {
+    path.split(';').filter(|e| !e.is_empty()).collect()
+}
+
+#[test]
+fn own_home_is_programs_rustyard_under_the_root() {
+    let paths = Paths::under(PathBuf::from("/r"));
+    assert_eq!(paths.own_home, PathBuf::from("/r").join("Programs").join("Rustyard"));
+}
+
+#[test]
+fn detected_own_home_ends_in_programs_rustyard() {
+    let paths = Paths::detect().unwrap();
+    assert!(paths.own_home.ends_with(Path::new("Programs").join("Rustyard")));
+}
+
+#[test]
+fn installed_exe_is_in_own_home() {
+    let paths = Paths::under(PathBuf::from("/r"));
+    assert_eq!(installed_exe(&paths), paths.own_home.join(exe_name()));
+}
+
+#[test]
+fn the_installed_copy_is_known() {
+    let paths = Paths::under(PathBuf::from("/r"));
+    assert!(is_installed_copy(&paths, &installed_exe(&paths)));
+}
+
+#[test]
+fn other_copies_are_not_the_installed_one() {
+    let paths = Paths::under(PathBuf::from("/r"));
+    for exe in [
+        PathBuf::from("/r").join("Downloads").join(exe_name()),
+        PathBuf::from("/r").join("Temp").join("rustyard.zip").join(exe_name()),
+        PathBuf::from("/r")
+            .join("Programs")
+            .join("Rustyard-old")
+            .join(exe_name()),
+        PathBuf::from("/r").join(exe_name()),
+    ] {
+        assert!(!is_installed_copy(&paths, &exe), "{}", exe.display());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn installed_copy_folder_ignores_case_on_windows() {
+    let paths = Paths::under(PathBuf::from(r"C:\Users\u\AppData\Local"));
+    assert!(is_installed_copy(
+        &paths,
+        Path::new(r"C:\USERS\u\appdata\LOCAL\programs\RUSTYARD\rustyard.exe")
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn copies_in_downloads_or_temp_are_not_installed_on_windows() {
+    let paths = Paths::under(PathBuf::from(r"C:\Users\u\AppData\Local"));
+    for exe in [
+        r"C:\Users\u\Downloads\rustyard.exe",
+        r"C:\Users\u\AppData\Local\Temp\Temp1_rustyard-x86_64-pc-windows-msvc.zip\rustyard.exe",
+        r"C:\Users\u\AppData\Local\Temp\rustyard.exe",
+        r"C:\Users\u\AppData\Local\Programs\Rustyard\sub\rustyard.exe",
+    ] {
+        assert!(!is_installed_copy(&paths, Path::new(exe)), "{exe}");
+    }
+}
+
+#[test]
+fn uninstall_entry_has_exactly_these_values() {
+    let paths = Paths::under(PathBuf::from("/r"));
+    let exe = installed_exe(&paths).to_string_lossy().into_owned();
+    let values = uninstall_entry(&paths, "1.2.3", 4321);
+    assert_eq!(values.len(), 11, "no name twice");
+    let quoted = format!("\"{exe}\" self uninstall");
+    let want: BTreeMap<&'static str, Value> = [
+        ("DisplayName", text("Rustyard")),
+        ("DisplayVersion", text("1.2.3")),
+        ("Publisher", text("Rustyard")),
+        ("InstallLocation", text(&home_text(&paths))),
+        ("UninstallString", text(&quoted)),
+        ("QuietUninstallString", text(&quoted)),
+        ("DisplayIcon", text(&exe)),
+        ("URLInfoAbout", text("https://rustyard.store")),
+        ("NoModify", Value::Number(1)),
+        ("NoRepair", Value::Number(1)),
+        ("EstimatedSize", Value::Number(4321)),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(as_map(&values), want);
+}
+
+#[test]
+fn uninstall_entry_quotes_a_path_with_spaces() {
+    let paths = Paths::under(PathBuf::from("/Users/Ola Nordmann/AppData/Local"));
+    let exe = installed_exe(&paths).to_string_lossy().into_owned();
+    let values = as_map(&uninstall_entry(&paths, "0.1.0", 1));
+    assert_eq!(values["UninstallString"], text(&format!("\"{exe}\" self uninstall")));
+}
+
+const DIR: &str = r"C:\Users\u\AppData\Local\Programs\Rustyard";
+
+#[test]
+fn with_dir_appends() {
+    assert_eq!(
+        with_dir(r"C:\Windows", DIR).unwrap(),
+        Some(format!(r"C:\Windows;{DIR}"))
+    );
+}
+
+#[test]
+fn with_dir_on_an_empty_path() {
+    assert_eq!(with_dir("", DIR).unwrap(), Some(DIR.to_owned()));
+}
+
+#[test]
+fn with_dir_after_a_trailing_separator() {
+    assert_eq!(
+        with_dir(r"C:\Windows;", DIR).unwrap(),
+        Some(format!(r"C:\Windows;{DIR}"))
+    );
+}
+
+#[test]
+fn with_dir_when_already_there_ignoring_case_and_slash() {
+    for path in [
+        DIR.to_owned(),
+        format!(r"C:\Windows;{DIR}"),
+        format!(r"C:\Windows;{}", DIR.to_uppercase()),
+        format!(r"{DIR}\;C:\Windows"),
+        format!(r"C:\Windows;{}\", DIR.to_lowercase()),
+    ] {
+        assert_eq!(with_dir(&path, DIR).unwrap(), None, "{path}");
+    }
+}
+
+#[test]
+fn with_dir_refuses_a_semicolon() {
+    assert!(with_dir(r"C:\Windows", r"C:\a;b").is_err());
+}
+
+#[test]
+fn without_dir_removes_it_and_keeps_the_rest() {
+    let path = format!(r"C:\Windows;{DIR};%USERPROFILE%\bin");
+    assert_eq!(
+        without_dir(&path, DIR),
+        Some(r"C:\Windows;%USERPROFILE%\bin".to_owned())
+    );
+}
+
+#[test]
+fn without_dir_ignores_case_and_trailing_slash() {
+    let path = format!(r"{}\;C:\Windows;{}", DIR.to_uppercase(), DIR.to_lowercase());
+    assert_eq!(without_dir(&path, DIR), Some(r"C:\Windows".to_owned()));
+}
+
+#[test]
+fn without_dir_keeps_unexpanded_variables() {
+    let path = format!(r"%USERPROFILE%\.cargo\bin;{DIR};%LOCALAPPDATA%\x");
+    assert_eq!(
+        without_dir(&path, DIR),
+        Some(r"%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\x".to_owned())
+    );
+}
+
+#[test]
+fn without_dir_on_an_empty_path() {
+    assert_eq!(without_dir("", DIR), None);
+}
+
+#[test]
+fn without_dir_when_it_is_the_only_entry() {
+    assert_eq!(without_dir(DIR, DIR), Some(String::new()));
+}
+
+#[test]
+fn without_dir_when_it_is_not_there() {
+    assert_eq!(without_dir(r"C:\Windows;C:\Tools", DIR), None);
+    assert_eq!(without_dir(r"C:\Windows;;C:\Tools", DIR), None);
+}
+
+#[test]
+fn without_dir_leaves_no_empty_entries() {
+    assert_eq!(without_dir(&format!(r"{DIR};C:\a"), DIR), Some(r"C:\a".to_owned()));
+    assert_eq!(without_dir(&format!(r"C:\a;{DIR}"), DIR), Some(r"C:\a".to_owned()));
+    assert_eq!(
+        without_dir(&format!(r"C:\a;{DIR};C:\b"), DIR),
+        Some(r"C:\a;C:\b".to_owned())
+    );
+    let left = without_dir(&format!(r"C:\a;;{DIR};;C:\b"), DIR).unwrap();
+    assert_eq!(entries(&left), [r"C:\a", r"C:\b"]);
+    assert!(!left.starts_with(';') && !left.ends_with(';'), "{left}");
+}
+
+#[test]
+fn install_copies_rustyard_into_its_home() {
+    let (dir, paths, from) = setup("self-install-copy", b"new rustyard");
+    let mut sys = Fake::with_path(r"C:\Windows");
+    let installed = install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(installed.exe, installed_exe(&paths));
+    assert_eq!(std::fs::read(installed_exe(&paths)).unwrap(), b"new rustyard");
+    assert!(from.exists(), "the download stays where it was");
+    assert!(!installed.steps.is_empty());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn install_sets_the_uninstall_entry() {
+    let (dir, paths, from) = setup("self-install-entry", b"x");
+    let mut sys = Fake::default();
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let mut got = as_map(&sys.entry.expect("an uninstall entry"));
+    assert!(matches!(got.remove("EstimatedSize"), Some(Value::Number(_))));
+    let mut want = as_map(&uninstall_entry(&paths, "1.2.3", 0));
+    want.remove("EstimatedSize");
+    assert_eq!(got, want);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn install_adds_its_home_to_the_user_path() {
+    let (dir, paths, from) = setup("self-install-path", b"x");
+    let mut sys = Fake::with_path(r"C:\Windows;%USERPROFILE%\bin");
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path, format!(r"C:\Windows;%USERPROFILE%\bin;{}", home_text(&paths)));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn install_leaves_the_path_alone_when_home_is_on_it() {
+    let (dir, paths, from) = setup("self-install-on-path", b"x");
+    let path = format!(r"C:\Windows;{}", home_text(&paths).to_uppercase());
+    let mut sys = Fake::with_path(&path);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path, path);
+    assert_eq!(sys.path_writes, 0);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn installing_twice_changes_nothing_more() {
+    let (dir, paths, from) = setup("self-install-twice", b"x");
+    let mut sys = Fake::with_path(r"C:\Windows");
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let after_one = sys.clone();
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.entry, after_one.entry);
+    assert_eq!(sys.path, after_one.path);
+    assert_eq!(sys.path_writes, 1);
+    let home = home_text(&paths);
+    assert_eq!(entries(&sys.path).iter().filter(|e| **e == home).count(), 1);
+    assert_eq!(std::fs::read(installed_exe(&paths)).unwrap(), b"x");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn install_replaces_an_older_copy() {
+    let (dir, paths, from) = setup("self-install-older", b"new");
+    std::fs::create_dir_all(&paths.own_home).unwrap();
+    std::fs::write(installed_exe(&paths), b"old").unwrap();
+    install_with(&paths, "2.0.0", &from, &mut Fake::default()).unwrap();
+    assert_eq!(std::fs::read(installed_exe(&paths)).unwrap(), b"new");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn install_from_the_installed_copy_keeps_it() {
+    let (dir, paths, _) = setup("self-install-same", b"unused");
+    std::fs::create_dir_all(&paths.own_home).unwrap();
+    let exe = installed_exe(&paths);
+    std::fs::write(&exe, b"the installed one").unwrap();
+    let mut sys = Fake::default();
+    let installed = install_with(&paths, "1.2.3", &exe, &mut sys).unwrap();
+    assert_eq!(installed.exe, exe);
+    assert_eq!(std::fs::read(&exe).unwrap(), b"the installed one");
+    assert!(sys.entry.is_some());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_removes_the_copy_its_home_entry_and_path() {
+    let (dir, paths, from) = setup("self-uninstall", b"x");
+    let mut sys = Fake::with_path(r"C:\Windows");
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let steps = uninstall_with(&paths, &mut sys).unwrap();
+    assert!(!steps.is_empty());
+    assert!(!installed_exe(&paths).exists());
+    assert!(!paths.own_home.exists());
+    assert_eq!(sys.entry, None);
+    assert_eq!(sys.path, r"C:\Windows");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_keeps_other_path_entries_in_order() {
+    let (dir, paths, from) = setup("self-uninstall-path", b"x");
+    let before = r"%USERPROFILE%\.cargo\bin;C:\Tools;%LOCALAPPDATA%\Microsoft\WindowsApps";
+    let mut sys = Fake::with_path(before);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    uninstall_with(&paths, &mut sys).unwrap();
+    assert_eq!(sys.path, before);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_keeps_the_apps_rustyard_installed() {
+    let (dir, paths, from) = setup("self-uninstall-apps", b"x");
+    let kept = [
+        paths.receipts.join("tool.json"),
+        paths.apps.join("tool").join(exe_name()),
+        paths.bin.join(exe_name()),
+    ];
+    for f in &kept {
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, b"app").unwrap();
+    }
+    let mut sys = Fake::default();
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    uninstall_with(&paths, &mut sys).unwrap();
+    for f in &kept {
+        assert_eq!(std::fs::read(f).unwrap(), b"app", "{}", f.display());
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_when_nothing_is_installed() {
+    let dir = temp_dir("self-uninstall-nothing");
+    let paths = Paths::under(dir.join("home"));
+    let mut sys = Fake::with_path(r"C:\Windows");
+    uninstall_with(&paths, &mut sys).unwrap();
+    assert_eq!(sys.path, r"C:\Windows");
+    assert_eq!(sys.entry, None);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn self_update_updates_the_installed_copy_in_place() {
+    for root in [
+        PathBuf::from(r"C:\Users\u\AppData\Local"),
+        PathBuf::from("/home/u/.local/share"),
+        std::env::temp_dir(),
+    ] {
+        let exe = installed_exe(&Paths::under(root));
+        assert!(
+            crate::self_update::managed_elsewhere(&exe).is_none(),
+            "{}",
+            exe.display()
+        );
+    }
+}
+
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    a.canonicalize().unwrap() == b.canonicalize().unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn install_makes_a_start_menu_shortcut_to_the_installed_copy() {
+    let (dir, paths, from) = setup("self-install-shortcut", b"x");
+    install_with(&paths, "1.2.3", &from, &mut Fake::default()).unwrap();
+    let entry = start_menu::own_entry(&paths);
+    assert!(entry.exists());
+    assert!(same_file(&start_menu::target(&entry).unwrap(), &installed_exe(&paths)));
+    uninstall_with(&paths, &mut Fake::default()).unwrap();
+    assert!(!entry.exists(), "uninstall removes its own shortcut");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_keeps_a_shortcut_to_another_copy() {
+    let (dir, paths, from) = setup("self-uninstall-other-shortcut", b"x");
+    let other = dir.join("elsewhere").join("rustyard.exe");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, b"other").unwrap();
+    install_with(&paths, "1.2.3", &from, &mut Fake::default()).unwrap();
+    let entry = start_menu::own_entry(&paths);
+    start_menu::create(&entry, &other, "The Rust app store").unwrap();
+    uninstall_with(&paths, &mut Fake::default()).unwrap();
+    assert!(entry.exists());
+    assert!(same_file(&start_menu::target(&entry).unwrap(), &other));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[cfg(windows)]
+#[test]
+fn uninstall_removes_a_broken_shortcut() {
+    let (dir, paths, _) = setup("self-uninstall-broken-shortcut", b"x");
+    let gone = dir.join("gone").join("rustyard.exe");
+    let entry = start_menu::own_entry(&paths);
+    start_menu::create(&entry, &gone, "The Rust app store").unwrap();
+    uninstall_with(&paths, &mut Fake::default()).unwrap();
+    assert!(!entry.exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A throwaway `HKCU\Software\RustyardTest-<pid>` key, deleted on drop.
+#[cfg(windows)]
+struct TestKey(String);
+
+#[cfg(windows)]
+impl TestKey {
+    fn new() -> TestKey {
+        TestKey(format!(r"Software\RustyardTest-{}", std::process::id()))
+    }
+
+    fn reg(args: &[&str]) -> Option<String> {
+        let out = std::process::Command::new("reg").args(args).output().unwrap();
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn query(key: &str, value: &str) -> Option<String> {
+        TestKey::reg(&["query", &format!(r"HKCU\{key}"), "/v", value])
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        TestKey::reg(&["delete", &format!(r"HKCU\{}", self.0), "/f"]);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn registry_writes_and_removes_entries_under_a_test_key() {
+    let key = TestKey::new();
+    let environment_key = format!(r"{}\Environment", key.0);
+    TestKey::reg(&["add", &format!(r"HKCU\{environment_key}"), "/f"]).expect("a test Environment key");
+    let mut reg = Registry {
+        uninstall_key: format!(r"{}\Uninstall", key.0),
+        environment_key: environment_key.clone(),
+    };
+    let paths = Paths::under(PathBuf::from(r"C:\Users\u\AppData\Local"));
+
+    reg.set_uninstall_entry(&uninstall_entry(&paths, "1.2.3", 2048))
+        .unwrap();
+    let name = TestKey::query(&reg.uninstall_key, "DisplayName").expect("DisplayName written");
+    assert!(name.contains("REG_SZ") && name.contains("Rustyard"), "{name}");
+    let size = TestKey::query(&reg.uninstall_key, "EstimatedSize").expect("EstimatedSize written");
+    assert!(size.contains("REG_DWORD") && size.contains("0x800"), "{size}");
+    reg.remove_uninstall_entry().unwrap();
+    assert!(TestKey::reg(&["query", &format!(r"HKCU\{}", reg.uninstall_key)]).is_none());
+    reg.remove_uninstall_entry().unwrap();
+
+    assert_eq!(reg.user_path().unwrap(), "");
+    let path = r"C:\Tools;%USERPROFILE%\bin";
+    reg.set_user_path(path).unwrap();
+    assert_eq!(reg.user_path().unwrap(), path);
+    let raw = TestKey::query(&environment_key, "Path").expect("Path written");
+    assert!(raw.contains("REG_EXPAND_SZ"), "{raw}");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_real_registry_names_the_real_keys() {
+    let reg = Registry::real();
+    assert_eq!(reg.uninstall_key, UNINSTALL_KEY);
+    assert_eq!(reg.environment_key, "Environment");
+    assert_eq!(
+        UNINSTALL_KEY,
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rustyard"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn install_says_it_is_for_windows() {
+    let (dir, paths, from) = setup("self-install-unix", b"x");
+    match install(&paths, "1.2.3", &from) {
+        Ok(_) => panic!("install should only work on Windows"),
+        Err(e) => assert!(e.to_string().contains("Windows"), "{e}"),
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
