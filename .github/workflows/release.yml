@@ -70,7 +70,11 @@ jobs:
               # The bare exe is also the setup program: under a file name
               # with "setup" in it, rustyard.exe installs itself.
               cp "target/$target/release/rustyard.exe" "dist/$name-setup.exe"
-              assets="$assets $name-setup.exe"
+              # A version-less copy, so that
+              # releases/latest/download/rustyard-$target-setup.exe always
+              # works (install.ps1 downloads it).
+              cp "target/$target/release/rustyard.exe" "dist/rustyard-$target-setup.exe"
+              assets="$assets $name-setup.exe rustyard-$target-setup.exe"
             else
               cp "target/$target/release/rustyard" "$name/"
               tar czf "dist/$name.tar.gz" "$name"

@@ -71,7 +71,7 @@ The same catalog is open to scripts and AI agents: a built-in **MCP server** for
 
 | System | Runs on | Command |
 |---|---|---|
-| **Windows** | 10 and 11 · x64, Arm64 | `irm https://rustyard.store/install.ps1 \| iex` in PowerShell. The [script](site/install.ps1) downloads the newest release, checks its SHA-256 and runs `rustyard self install`: Rustyard goes to `%LOCALAPPDATA%\Programs\Rustyard`, the Start menu, Installed apps and your PATH, with no administrator rights. `rustyard self uninstall` or Installed apps removes it. Not in WinGet yet: `winget install Rustyard.Rustyard` works once it is accepted. |
+| **Windows** | 10 and 11 · x64, Arm64 | `irm https://rustyard.store/install.ps1 \| iex` in PowerShell. The [script](site/install.ps1) downloads the newest Rustyard setup for this PC and runs it silently: Rustyard goes to `%LOCALAPPDATA%\Programs\Rustyard`, the Start menu, Installed apps and your PATH, with no administrator rights. `rustyard self uninstall` or Installed apps removes it. Not in WinGet yet: `winget install Rustyard.Rustyard` works once it is accepted. |
 | **macOS** | 11 or later · Apple silicon, Intel | `brew install --cask rustyardorg/tap/rustyard` |
 | **Arch Linux** | x86-64, ARM64 | [Download the tar.gz](#download). Not in the AUR yet: `yay -S rustyard-bin` works once it is published. |
 | **Debian, Ubuntu** | Debian 12+, Ubuntu 22.04+ · x86-64, ARM64 | `sudo apt install ./rustyard_*.deb` ¹ |
