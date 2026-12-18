@@ -189,7 +189,7 @@ const showDownloadForThisComputer = async () => {
     }
   }
   if (others.querySelector("a")) box.after(others);
-  const steps = [...document.querySelectorAll(".steps [data-os]")];
+  const steps = [...document.querySelectorAll(".steps [data-os], .portable[data-os]")];
   if (steps.some((s) => s.dataset.os === system)) {
     for (const s of steps) s.hidden = s.dataset.os !== system;
   }
@@ -199,7 +199,7 @@ showDownloadForThisComputer();
 const thanks = document.getElementById("thanks");
 if (thanks) {
   document.querySelector("main").addEventListener("click", (e) => {
-    const link = e.target.closest(".downloads a, .others a");
+    const link = e.target.closest(".downloads a, .others a, .portable a");
     // Without a direct file the link opens a list to choose from instead.
     if (link?.href.includes("/releases/download/")) thanks.hidden = false;
   });
