@@ -287,3 +287,61 @@ fn self_update_resolves_the_zip_not_the_setup_exe() {
         }
     }
 }
+
+// ---- 5. version-less setup.exe for releases/latest/download ----
+
+/// `full_release` plus, for each Windows arch, the version-less setup.exe
+/// and its `.sha256` (listed first to catch "first match" picks).
+fn release_with_latest_setup() -> Vec<Asset> {
+    let mut v = Vec::new();
+    for t in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+        v.push(asset(&format!("rustyard-{t}-setup.exe.sha256")));
+        v.push(asset(&format!("rustyard-{t}-setup.exe")));
+    }
+    v.extend(full_release());
+    v
+}
+
+#[test]
+fn version_less_setup_names_are_setup_programs() {
+    for n in [
+        "rustyard-x86_64-pc-windows-msvc-setup.exe",
+        "rustyard-aarch64-pc-windows-msvc-setup.exe",
+    ] {
+        assert!(is_setup_program(Path::new(n)), "{n} should be a setup program");
+    }
+}
+
+#[test]
+fn self_update_keeps_the_versioned_zip_next_to_a_version_less_setup() {
+    let assets = release_with_latest_setup();
+    for (arch, t) in [
+        (Arch::X86_64, "x86_64-pc-windows-msvc"),
+        (Arch::Aarch64, "aarch64-pc-windows-msvc"),
+    ] {
+        match assets::resolve(&assets, win(arch), Filter::default()) {
+            Resolution::Selected { asset, format, .. } => {
+                assert_eq!(asset.name, format!("rustyard-{TAG}-{t}.zip"), "{arch:?}");
+                assert!(format.is_archive(), "{arch:?}: {format:?}");
+            }
+            other => panic!("{arch:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn windows_download_with_a_version_less_setup_is_a_setup_exe_of_that_arch() {
+    let assets = release_with_latest_setup();
+    for (arch, t, other) in [
+        (Arch::X86_64, "x86_64-pc-windows-msvc", "aarch64"),
+        (Arch::Aarch64, "aarch64-pc-windows-msvc", "x86_64"),
+    ] {
+        let got = name(own_download(&assets, win(arch))).expect("a Windows download");
+        assert!(
+            got == format!("rustyard-{TAG}-{t}-setup.exe") || got == format!("rustyard-{t}-setup.exe"),
+            "{arch:?}: {got}"
+        );
+        assert!(!got.ends_with(".sha256"), "{arch:?}: {got}");
+        assert!(!got.contains(other), "{arch:?}: {got}");
+    }
+}
