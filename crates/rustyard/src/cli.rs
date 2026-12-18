@@ -113,6 +113,8 @@ pub(crate) struct Ctx {
     pub(crate) config: Config,
     pub(crate) host: Host,
     pub(crate) index: Index,
+    /// What to tell the user once: the settings could not be read.
+    pub(crate) notice: Option<String>,
 }
 
 impl Ctx {
@@ -121,7 +123,7 @@ impl Ctx {
     }
 
     pub(crate) fn with_paths(paths: Paths) -> Result<Ctx> {
-        let config = Config::load(&paths);
+        let (config, notice) = Config::load_noting(&paths);
         let host = Host::detect().ok_or_else(|| rustyard_core::Error::new("unsupported operating system"))?;
         let index = registry::load(&paths);
         Ok(Ctx {
@@ -129,6 +131,7 @@ impl Ctx {
             config,
             host,
             index,
+            notice,
         })
     }
 
@@ -358,6 +361,10 @@ fn ask_for_a_star(ctx: &Ctx) {
 
 pub fn run(cmd: Command) -> Result<()> {
     let mut ctx = Ctx::new()?;
+    // The MCP server tells the agent in its first answer instead.
+    if let Some(notice) = ctx.notice.as_ref().filter(|_| !matches!(cmd, Command::Mcp)) {
+        eprintln!("warning: {notice}");
+    }
     match cmd {
         Command::Gui => unreachable!(),
         Command::Mcp => return crate::mcp::serve(ctx),

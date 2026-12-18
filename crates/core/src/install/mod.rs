@@ -371,6 +371,14 @@ pub fn execute(
     receipts::save(paths, &receipt)?;
     settle(paths, &receipt.id);
     if moved {
+        // The receipt is saved, so only the old names are behind.
+        if let Some(note) = crate::replace::unreadable_note(paths) {
+            bail!(
+                "{} {} was installed, but the old names could not be moved to it. {note}",
+                receipt.name,
+                version::display(&receipt.version)
+            );
+        }
         crate::replace::sync(paths)?;
     }
     Ok(receipt)
@@ -428,7 +436,15 @@ pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Remova
     receipts::delete(paths, &r.id)?;
     settle(paths, &r.id);
     if !r.replaces.is_empty() {
-        crate::replace::sync(paths)?;
+        // The old names still open the removed program: say so.
+        if let Some(note) = crate::replace::unreadable_note(paths) {
+            out.message = Some(match out.message.take() {
+                Some(m) => format!("{m} {note}"),
+                None => note,
+            });
+        } else {
+            crate::replace::sync(paths)?;
+        }
     }
     Ok(out)
 }

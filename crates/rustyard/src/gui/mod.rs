@@ -620,7 +620,7 @@ impl Rustyard {
     }
 
     fn boot_in(paths: Paths) -> (Self, Task<Message>) {
-        let config = Config::load(&paths);
+        let (config, notice) = Config::load_noting(&paths);
         let host = Host::detect().unwrap_or_else(|| {
             let platform = rustyard_core::platform::Platform {
                 os: Os::Linux,
@@ -668,7 +668,7 @@ impl Rustyard {
             plans: HashMap::new(),
             dialog: None,
             show_tech: false,
-            notice: None,
+            notice: notice.map(|n| (n, true)),
             syncing: false,
             auto_updated: false,
             sync_status: "cached".into(),
@@ -693,7 +693,8 @@ impl Rustyard {
         let tasks = Task::batch([
             // A shell may have been set up, or allowed, since last time.
             if replaced {
-                work(move || drop(replace::sync(&paths)), |()| Message::Dismiss)
+                // Discarded: its Dismiss would hide the notice about settings.
+                work(move || drop(replace::sync(&paths)), |()| Message::Dismiss).discard()
             } else {
                 Task::none()
             },

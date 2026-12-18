@@ -164,21 +164,25 @@ pub fn load_all(paths: &Paths) -> Vec<Receipt> {
     v
 }
 
-/// How many receipt files `load_all` skips because they cannot be read or
-/// do not parse. A missing folder has none.
-pub fn unreadable(paths: &Paths) -> usize {
+/// The receipt files `load_all` skips because they cannot be read or do not
+/// parse, sorted. A missing folder has none.
+pub fn unreadable(paths: &Paths) -> Vec<PathBuf> {
     let Ok(dir) = std::fs::read_dir(&paths.receipts) else {
-        return 0;
+        return Vec::new();
     };
-    dir.filter_map(|e| e.ok())
-        .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
-        .filter(|e| {
-            std::fs::read_to_string(e.path())
+    let mut v: Vec<PathBuf> = dir
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .filter(|p| {
+            std::fs::read_to_string(p)
                 .ok()
                 .and_then(|t| toml::from_str::<Receipt>(&t).ok())
                 .is_none()
         })
-        .count()
+        .collect();
+    v.sort();
+    v
 }
 
 pub fn save(paths: &Paths, r: &Receipt) -> Result<()> {

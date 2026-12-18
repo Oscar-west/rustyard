@@ -226,7 +226,11 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 let name = params["name"].as_str().unwrap_or_default();
                 let args = &params["arguments"];
                 let token = params["_meta"]["progressToken"].clone();
-                let answer = self.call(name, args, token).map_err(|e| (-32602, e))?;
+                let mut answer = self.call(name, args, token).map_err(|e| (-32602, e))?;
+                // Told once, in the first answer of the session.
+                if let Some(notice) = self.ctx.notice.take() {
+                    answer.text = format!("{}\n\n{notice}", answer.text);
+                }
                 let mut result = json!({
                     "content": [{ "type": "text", "text": answer.text }],
                     "isError": answer.error,

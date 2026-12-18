@@ -74,16 +74,34 @@ impl Default for Config {
 
 impl Config {
     pub fn load(paths: &Paths) -> Config {
+        Config::load_noting(paths).0
+    }
+
+    /// Like `load`, plus what to tell the user when config.toml did not read.
+    pub fn load_noting(paths: &Paths) -> (Config, Option<String>) {
         let Ok(bytes) = std::fs::read(&paths.config_file) else {
-            return Config::default();
+            return (Config::default(), None);
         };
         let parsed = std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok());
-        parsed.unwrap_or_else(|| {
-            // Keep what the user wrote, so the next save cannot lose it.
-            // Best effort: defaults still load if this copy fails.
-            let _ = std::fs::write(paths.config_file.with_extension("toml.bad"), &bytes);
-            Config::default()
-        })
+        if let Some(config) = parsed {
+            return (config, None);
+        }
+        // Keep what the user wrote, so the next save cannot lose it.
+        // Best effort: defaults still load if this copy fails.
+        let bad = paths.config_file.with_extension("toml.bad");
+        let note = match std::fs::write(&bad, &bytes) {
+            Ok(()) => format!(
+                "Your settings in {} could not be read, so Rustyard started with default settings. \
+                 Your file was kept as {}.",
+                paths.config_file.display(),
+                bad.display()
+            ),
+            Err(_) => format!(
+                "Your settings in {} could not be read, so Rustyard is using default settings.",
+                paths.config_file.display()
+            ),
+        };
+        (Config::default(), Some(note))
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
