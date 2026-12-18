@@ -1069,4 +1069,14 @@ mod tests {
         // A new index naming the same logos does not load them again.
         assert_eq!(app.load_icons().units(), 0);
     }
+
+    /// An automatic update that could not be planned is not dropped silently.
+    #[test]
+    fn a_failed_automatic_update_plan_is_shown() {
+        let mut app = opened();
+        let _ = app.update(Message::AutoPlans(vec![Err("Foo: the release was pulled".into())]));
+        let (msg, error) = app.notice.clone().expect("a notice about the failed update");
+        assert!(msg.contains("Foo: the release was pulled"), "{msg}");
+        assert!(error);
+    }
 }
