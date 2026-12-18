@@ -872,12 +872,17 @@ fn r3_uninstall_keeps_the_users_unexpanded_entry_beside_its_own() {
     let mut sys = Fake::with_vars(r"C:\Windows", &[("LOCALAPPDATA", &local)]);
     install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
     assert_eq!(sys.path, format!(r"C:\Windows;{home}"));
-    // The user adds their own entry through a variable.
-    sys.path = format!(r"C:\Windows;{home};%LOCALAPPDATA%\Programs\Rustyard");
+    // The user adds their own entry through a variable. The OS separator makes
+    // it expand to home everywhere, not only on Windows.
+    let sep = std::path::MAIN_SEPARATOR;
+    let users = format!("%LOCALAPPDATA%{sep}Programs{sep}Rustyard");
+    assert_eq!(sys.expand(&users), home, "the user's entry names home");
+    sys.path = format!(r"C:\Windows;{home};{users}");
     uninstall_with(&paths, &mut sys).unwrap();
     std::fs::remove_dir_all(dir).ok();
     assert_eq!(
-        sys.path, r"C:\Windows;%LOCALAPPDATA%\Programs\Rustyard",
+        sys.path,
+        format!(r"C:\Windows;{users}"),
         "uninstall removed the user's own unexpanded entry"
     );
 }
@@ -1080,6 +1085,8 @@ fn r4_two_literal_copies_are_removed() {
 /// A PATH editor rewrote Rustyard's own entry (the only Rustyard entry left)
 /// with a variable. The marker says it is Rustyard's; the folder is about to
 /// be deleted, so a dead entry must not stay.
+// Windows only: `%VAR%\...` PATH entries and `self install` exist only there.
+#[cfg(windows)]
 #[test]
 fn r4_own_entry_rewritten_as_variable_is_removed() {
     let (path, _) = r4_after_rewrite("r4-var", &|_| r"C:\Windows;%LOCALAPPDATA%\Programs\Rustyard".to_owned());
