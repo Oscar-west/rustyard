@@ -241,7 +241,14 @@ impl Rustyard {
                     ));
                 }
                 if !errors.is_empty() {
-                    parts.push(format!("Could not prepare an automatic update: {}.", errors.join("; ")));
+                    parts.push(format!(
+                        "Could not prepare an automatic update: {}.",
+                        errors
+                            .iter()
+                            .map(|e| e.trim_end_matches('.'))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ));
                 }
                 if !parts.is_empty() {
                     self.notify(parts.join(" "), !errors.is_empty());
