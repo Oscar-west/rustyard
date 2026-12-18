@@ -1095,3 +1095,111 @@ fn r4_own_entry_rewritten_as_variable_is_removed() {
         "Rustyard's own entry, rewritten as a variable, was left on PATH"
     );
 }
+
+// ---- I-20: the moved copy goes once every Rustyard has closed ----
+
+/// Polls until `file` is gone, for at most `secs` seconds.
+#[cfg(windows)]
+fn gone_within(file: &Path, secs: u64) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < end {
+        if !file.exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    !file.exists()
+}
+
+/// Holds `file` open so that a delete fails, as it does for a mapped exe.
+#[cfg(windows)]
+fn hold_open(file: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ only
+        .open(file)
+        .unwrap()
+}
+
+#[test]
+fn delete_later_command_retries_and_quotes() {
+    let file = temp_dir("i20 cmd").join("rustyard-uninstalled-7.exe");
+    let file_text = file.to_string_lossy().into_owned();
+    assert!(
+        file_text.contains(' '),
+        "the test path should hold a space: {file_text}"
+    );
+    let command = delete_later_command(&file, 1800, 2).expect("a plain path gives a command");
+    assert!(
+        command.contains(&format!("\"{file_text}\"")),
+        "the path is not quoted in: {command}"
+    );
+    assert!(command.contains("del"), "no del in: {command}");
+    assert!(command.contains("1800"), "the tries count is not in: {command}");
+
+    let with_percent = temp_dir("i20-pct").join("100%done").join("rustyard-uninstalled-7.exe");
+    assert_eq!(delete_later_command(&with_percent, 1800, 2), None);
+    let with_quote = PathBuf::from("C:\\a\"b\\rustyard-uninstalled-7.exe");
+    assert_eq!(delete_later_command(&with_quote, 1800, 2), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn delete_later_waits_until_the_file_is_free() {
+    let file = temp_dir("i20 wait").join("rustyard-uninstalled-8.exe");
+    std::fs::write(&file, b"parked").unwrap();
+    let held = hold_open(&file);
+    let mut child = delete_later(&file, 30, 1).expect("delete_later spawns");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(file.exists(), "the file went while another program still held it");
+    drop(held);
+    let gone = gone_within(&file, 20);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(gone, "the file stayed after the last holder closed it");
+}
+
+#[cfg(windows)]
+#[test]
+fn delete_later_removes_a_free_file_at_once() {
+    let file = temp_dir("i20 free").join("rustyard-uninstalled-9.exe");
+    std::fs::write(&file, b"parked").unwrap();
+    let mut child = delete_later(&file, 30, 1).expect("delete_later spawns");
+    let gone = gone_within(&file, 10);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(gone, "a free file was not deleted within 10 s");
+}
+
+#[test]
+fn clean_parked_removes_only_parked_copies() {
+    let dir = temp_dir("i20-clean");
+    for name in [
+        "rustyard-uninstalled-1.exe",
+        "rustyard-uninstalled-22.exe",
+        "rustyard.exe",
+        "notes.txt",
+    ] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    assert_eq!(clean_parked(&dir), 2);
+    assert!(!dir.join("rustyard-uninstalled-1.exe").exists());
+    assert!(!dir.join("rustyard-uninstalled-22.exe").exists());
+    assert!(dir.join("rustyard.exe").exists());
+    assert!(dir.join("notes.txt").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn clean_parked_skips_a_copy_in_use() {
+    let dir = temp_dir("i20-in-use");
+    let file = dir.join("rustyard-uninstalled-3.exe");
+    std::fs::write(&file, b"x").unwrap();
+    let held = hold_open(&file);
+    assert_eq!(clean_parked(&dir), 0);
+    assert!(file.exists());
+    drop(held);
+    assert_eq!(clean_parked(&dir), 1);
+    assert!(!file.exists());
+}
