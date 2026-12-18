@@ -121,13 +121,18 @@ pub fn now() -> u64 {
 }
 
 /// Write via a temporary file and rename, so readers never see half a file.
+/// The temporary file is flushed to disk first, so a power cut does not
+/// leave an empty file in its place.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+    let mut f = std::fs::File::create(&tmp)?;
+    let flushed = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    flushed.and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
     Ok(())
@@ -157,6 +162,23 @@ pub fn load_all(paths: &Paths) -> Vec<Receipt> {
         .collect();
     v.sort_by_key(|a| a.name.to_lowercase());
     v
+}
+
+/// How many receipt files `load_all` skips because they cannot be read or
+/// do not parse. A missing folder has none.
+pub fn unreadable(paths: &Paths) -> usize {
+    let Ok(dir) = std::fs::read_dir(&paths.receipts) else {
+        return 0;
+    };
+    dir.filter_map(|e| e.ok())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
+        .filter(|e| {
+            std::fs::read_to_string(e.path())
+                .ok()
+                .and_then(|t| toml::from_str::<Receipt>(&t).ok())
+                .is_none()
+        })
+        .count()
 }
 
 pub fn save(paths: &Paths, r: &Receipt) -> Result<()> {

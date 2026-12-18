@@ -74,10 +74,16 @@ impl Default for Config {
 
 impl Config {
     pub fn load(paths: &Paths) -> Config {
-        std::fs::read_to_string(&paths.config_file)
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default()
+        let Ok(bytes) = std::fs::read(&paths.config_file) else {
+            return Config::default();
+        };
+        let parsed = std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok());
+        parsed.unwrap_or_else(|| {
+            // Keep what the user wrote, so the next save cannot lose it.
+            // Best effort: defaults still load if this copy fails.
+            let _ = std::fs::write(paths.config_file.with_extension("toml.bad"), &bytes);
+            Config::default()
+        })
     }
 
     pub fn save(&self, paths: &Paths) -> Result<()> {

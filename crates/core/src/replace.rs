@@ -198,6 +198,16 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
 /// Bring the generated files and profiles in line with the receipts.
 /// Returns why replacing cannot take effect yet, if the system prevents it.
 pub fn sync(paths: &Paths) -> Result<Option<String>> {
+    // A receipt that fails to parse would look like a takeover that is gone,
+    // so nothing changes until every receipt reads.
+    let n = receipts::unreadable(paths);
+    if n > 0 {
+        let s = if n == 1 { "" } else { "s" };
+        return Ok(Some(format!(
+            "{n} receipt{s} in {} could not be read, so the old names were left as they are.",
+            paths.receipts.display()
+        )));
+    }
     let takeovers: Vec<Takeover> = receipts::load_all(paths).into_iter().flat_map(|r| r.replaces).collect();
     let mut blocked = None;
     let mut profiles = Vec::new();
