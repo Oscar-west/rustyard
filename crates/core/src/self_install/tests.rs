@@ -968,3 +968,65 @@ fn r3_registry_expand_known_and_unknown() {
     let long = "a".repeat(40_000);
     assert_eq!(reg.expand(&long), long);
 }
+
+// ---- uninstall says what it left on PATH ----
+
+fn left_sentence(paths: &Paths) -> String {
+    format!(
+        "Left {} on your user PATH, because it was there before Rustyard.",
+        home_text(paths)
+    )
+}
+
+/// The user's `%RTHOME%` names home; uninstall keeps it and says so.
+#[test]
+fn uninstall_says_it_left_the_users_variable_entry() {
+    let (dir, paths, from) = setup("left-var", b"x");
+    let home = home_text(&paths);
+    let before = r"C:\Windows;%RTHOME%";
+    let mut sys = Fake::with_vars(before, &[("RTHOME", &home)]);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let steps = uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before);
+    assert!(steps.contains(&left_sentence(&paths)), "{steps:?}");
+}
+
+/// Install added the literal entry; the user added `%RTHOME%` later.
+/// Uninstall removes only its own and says it left the user's.
+#[test]
+fn uninstall_says_it_left_the_users_entry_beside_its_own() {
+    let (dir, paths, from) = setup("left-beside", b"x");
+    let home = home_text(&paths);
+    let mut sys = Fake::with_vars(r"C:\Windows", &[("RTHOME", &home)]);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    assert_eq!(sys.path, format!(r"C:\Windows;{home}"));
+    sys.path = format!(r"C:\Windows;{home};%RTHOME%");
+    let steps = uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, r"C:\Windows;%RTHOME%");
+    assert!(steps.contains(&left_sentence(&paths)), "{steps:?}");
+}
+
+#[test]
+fn uninstall_says_nothing_left_when_no_entry_remains() {
+    let (dir, paths, from) = setup("left-none", b"x");
+    let mut sys = Fake::with_path(r"C:\Windows");
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let steps = uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, r"C:\Windows");
+    assert!(!steps.iter().any(|s| s.starts_with("Left ")), "{steps:?}");
+}
+
+#[test]
+fn uninstall_says_it_left_a_literal_entry_it_did_not_add() {
+    let (dir, paths, from) = setup("left-literal", b"x");
+    let before = format!(r"C:\Windows;{}", home_text(&paths));
+    let mut sys = Fake::with_path(&before);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let steps = uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(sys.path, before);
+    assert!(steps.contains(&left_sentence(&paths)), "{steps:?}");
+}
