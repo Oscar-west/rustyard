@@ -1385,7 +1385,7 @@ fn uninstall_with_a_window_open() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "run by isolated_runs_sweep_temp"]
+#[ignore = "run by isolated_runs_leave_temp_alone_and_say_so"]
 fn i30_child_isolated() {
     let Some(root) = std::env::var_os(I20_ROOT) else {
         return;
@@ -1393,32 +1393,54 @@ fn i30_child_isolated() {
     let root = PathBuf::from(root);
     // Never this user's own Temp.
     assert!(std::env::temp_dir().starts_with(&root));
-    let left = root.join("tmp").join("rustyard-uninstalled-0.exe");
     let paths = Paths {
         isolated: true,
         ..Paths::under(root)
     };
-    std::fs::write(&left, b"x").unwrap();
     install(&paths, "1.2.3", &std::env::current_exe().unwrap()).unwrap();
-    assert!(!left.exists(), "install left an earlier copy in Temp");
-    std::fs::write(&left, b"x").unwrap();
-    uninstall(&paths).unwrap();
-    assert!(!left.exists(), "uninstall left an earlier copy in Temp");
+    for step in uninstall(&paths).unwrap() {
+        println!("{step}");
+    }
 }
 
-/// With RUSTYARD_HOME set too, the next install or uninstall takes a copy left in Temp.
+/// With RUSTYARD_HOME set, a copy in Temp may be another install's. It stays,
+/// so uninstall must not promise that a later run takes this one's.
 #[cfg(windows)]
 #[test]
-fn isolated_runs_sweep_temp() {
+fn isolated_runs_leave_temp_alone_and_say_so() {
     let root = temp_dir("i30 isolated");
-    std::fs::create_dir_all(root.join("tmp")).unwrap();
-    let out = i20_child_in(&std::env::current_exe().unwrap(), &root, "i30_child_isolated")
+    let exe = installed_exe(&Paths::under(root.clone()));
+    let tmp = root.join("tmp");
+    for dir in [exe.parent().unwrap(), &tmp] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    // No program has process id 0, so this is never the child's own copy.
+    let others = tmp.join("rustyard-uninstalled-0.exe");
+    std::fs::write(&others, b"x").unwrap();
+
+    let child = i20_child(&root, "i30_child_isolated")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .output()
+        .spawn()
         .unwrap();
+    let parked = tmp.join(format!("rustyard-uninstalled-{}.exe", child.id()));
+    let out = child.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    assert!(others.exists(), "another install's copy in Temp was swept");
+    let message = format!(
+        "Deleted {}. The copy that is running, {}, goes when the last Rustyard window closes. \
+         If a window stays open for more than an hour, or you sign out first, \
+         it stays there for you to delete.",
+        exe.display(),
+        parked.display()
+    );
+    assert!(text.contains(&message), "{text}");
+    assert!(
+        within(30, || !parked.exists()),
+        "the copy stayed after the program closed"
+    );
     std::fs::remove_dir_all(root).ok();
 }
 

@@ -275,7 +275,7 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
     }
 
     if was_installed {
-        steps.push(delete_exe(&exe)?);
+        steps.push(delete_exe(&exe, paths.isolated)?);
     }
     remove_leftovers(&exe);
     let _ = fs::remove_dir(home);
@@ -310,27 +310,35 @@ fn remove_own_shortcut(paths: &Paths) -> Result<bool> {
     Ok(true)
 }
 
-fn delete_exe(exe: &Path) -> Result<String> {
+fn delete_exe(exe: &Path, isolated: bool) -> Result<String> {
     #[cfg(windows)]
     if std::env::current_exe().is_ok_and(|me| same_file(&me, exe)) {
-        return delete_running(exe);
+        return delete_running(exe, isolated);
     }
     fs::remove_file(exe).map_err(|e| Error::new(format!("Rustyard cannot delete {}: {e}", exe.display())))?;
+    #[cfg(not(windows))]
+    let _ = isolated;
     Ok(format!("Deleted {}.", exe.display()))
 }
 
 /// Windows cannot delete a running program, but can move it. It goes to
 /// Temp, and a hidden `cmd` deletes it once every Rustyard using it has closed.
 #[cfg(windows)]
-fn delete_running(exe: &Path) -> Result<String> {
+fn delete_running(exe: &Path, isolated: bool) -> Result<String> {
     let parked = std::env::temp_dir().join(format!("{PARKED_PREFIX}{}.exe", std::process::id()));
     let _ = fs::remove_file(&parked);
     fs::rename(exe, &parked)
         .map_err(|e| Error::new(format!("Rustyard cannot move {} out of the way: {e}", exe.display())))?;
+    // An isolated run never sweeps Temp, so no later run is sure to take it.
+    let then = if isolated {
+        "it stays there for you to delete"
+    } else {
+        "it goes at the next Rustyard install or uninstall"
+    };
     // About an hour of tries, two seconds apart: a GUI may still run this copy.
     Ok(match delete_later(&parked, 1800, 2) {
         Ok(_) => format!(
-            "Deleted {}. The copy that is running, {}, goes when the last Rustyard window closes. If a window stays open for more than an hour, or you sign out first, it goes at the next Rustyard install or uninstall.",
+            "Deleted {}. The copy that is running, {}, goes when the last Rustyard window closes. If a window stays open for more than an hour, or you sign out first, {then}.",
             exe.display(),
             parked.display()
         ),
@@ -466,12 +474,12 @@ fn remove_leftovers(exe: &Path) {
 /// Install `from` as this user's Rustyard.
 #[cfg(windows)]
 pub fn install(paths: &Paths, version: &str, from: &Path) -> Result<Installed> {
-    // Best effort: a copy an earlier uninstall could not delete goes now. With
-    // RUSTYARD_HOME set too, because uninstall parks in Temp then as well.
-    clean_parked(&std::env::temp_dir());
     if paths.isolated {
+        // Temp is left alone: copies there may be another install's.
         install_with(paths, version, from, &mut Untouched(ISOLATED))
     } else {
+        // Best effort: a copy an earlier uninstall could not delete goes now.
+        clean_parked(&std::env::temp_dir());
         install_with(paths, version, from, &mut Registry::real())
     }
 }
@@ -485,11 +493,10 @@ pub fn install(_: &Paths, _: &str, _: &Path) -> Result<Installed> {
 
 /// Remove this user's installed Rustyard.
 pub fn uninstall(paths: &Paths) -> Result<Vec<String>> {
-    // Best effort, as in `install`.
-    #[cfg(windows)]
-    clean_parked(&std::env::temp_dir());
     #[cfg(windows)]
     if !paths.isolated {
+        // Best effort, as in `install`.
+        clean_parked(&std::env::temp_dir());
         return uninstall_with(paths, &mut Registry::real());
     }
     #[cfg(windows)]
