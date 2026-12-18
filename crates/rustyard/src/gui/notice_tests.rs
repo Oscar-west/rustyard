@@ -30,8 +30,9 @@ fn no_config_shows_no_config_notice() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Uninstalling while another receipt is unreadable leaves the old name
-/// behind; the next start after that receipt is gone clears it.
+/// Older versions left the old name behind when another receipt was
+/// unreadable during an uninstall; the next start after that receipt is gone
+/// clears it.
 #[test]
 fn names_left_by_uninstall_are_cleared_on_boot() {
     let dir = dir("leftover");
@@ -63,15 +64,17 @@ fn names_left_by_uninstall_are_cleared_on_boot() {
     };
     receipts::save(&paths, &receipt).unwrap();
     assert_eq!(replace::sync(&paths).unwrap(), None);
+    let script = paths
+        .data
+        .join(if cfg!(windows) { "replace.ps1" } else { "replace.sh" });
+    let before = std::fs::read(&script).unwrap();
     let other = paths.receipts.join("other.toml");
     std::fs::write(&other, "id = [not toml").unwrap();
     install::uninstall(&receipt, &paths, false).unwrap();
     std::fs::remove_file(&other).unwrap();
-    let script = paths
-        .data
-        .join(if cfg!(windows) { "replace.ps1" } else { "replace.sh" });
+    std::fs::write(&script, before).unwrap();
     let left = || std::fs::read_to_string(&script).unwrap_or_default();
-    assert!(left().contains("eza"), "uninstall must leave the name behind here");
+    assert!(left().contains("eza"), "the old name must be there before the start");
 
     let _app = Rustyard::boot_in(paths);
     // The start work runs on its own thread.

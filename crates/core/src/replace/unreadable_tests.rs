@@ -1,5 +1,6 @@
 //! While a receipt cannot be read, `sync` must not act as if its takeovers
-//! were gone: nothing generated is written or removed.
+//! were gone: nothing generated is written or removed. Uninstall still takes
+//! out the names of the app it removes, and only those.
 
 use super::*;
 use crate::assets::Format;
@@ -125,19 +126,182 @@ fn uninstall_with_an_unreadable_receipt_tells_the_user() {
     let message = removal.message.unwrap_or_default();
     assert!(
         message.contains("could not be read") && message.contains("other.toml"),
-        "uninstall left `ls` pointing at the removed program and said nothing: {message:?}"
+        "uninstall did not say which receipt could not be read: {message:?}"
     );
     fs::remove_dir_all(dir).ok();
 }
 
+const FAMILIES: [Family; 3] = [Family::Sh, Family::Fish, Family::PowerShell];
+
+fn takeover(command: &str, mode: Mode) -> Takeover {
+    receipt("any", command, mode).replaces.remove(0)
+}
+
+/// Whether a line of a generated script belongs to `command`.
+fn is_for(family: Family, line: &str, command: &str) -> bool {
+    match family {
+        Family::Sh => line.starts_with(&format!("alias {command}=")),
+        Family::Fish => line.starts_with(&format!("function {command};")),
+        Family::PowerShell => {
+            line.starts_with(&format!("Set-Alias -Name '{command}' "))
+                || (line.starts_with("function global:__rustyard_retired_")
+                    && line.contains(&format!("Write-Host '{command} has been replaced.")))
+        }
+    }
+}
+
+/// Writes every family's script with `all`, uninstalls an app that had taken
+/// over `gone` while another receipt is unreadable, and checks that each
+/// script lost the lines of `gone` and not one byte more.
+fn assert_uninstall_removes_only(all: &[Takeover], gone: &[&str]) {
+    let case = format!("{all:?} without {gone:?}");
+    let (dir, paths) = paths_in("uninstall-only");
+    let mut r = receipt("eza", "ls", Mode::Redirect);
+    r.replaces = all
+        .iter()
+        .filter(|t| gone.contains(&t.command.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(r.replaces.len(), gone.len(), "{case}");
+    receipts::save(&paths, &r).unwrap();
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+    let helpers = r.replaces.iter().filter(|t| t.mode == Mode::Retire).count();
+    let kept = FAMILIES.map(|family| {
+        let before = script(family, all);
+        fs::write(generated(&paths, family), &before).unwrap();
+        let kept: String = before
+            .split_inclusive('\n')
+            .filter(|l| !gone.iter().any(|c| is_for(family, l, c)))
+            .collect();
+        let dropped = before.lines().count() - kept.lines().count();
+        let expected = gone.len() + if family == Family::PowerShell { helpers } else { 0 };
+        assert_eq!(dropped, expected, "{case}: {family:?}: the test misread the script");
+        kept
+    });
+
+    let removal = crate::install::uninstall(&r, &paths, false).unwrap();
+
+    let message = removal.message.unwrap_or_default();
+    assert!(
+        message.contains("could not be read") && message.contains("other.toml"),
+        "{case}: message: {message:?}"
+    );
+    for (family, kept) in FAMILIES.into_iter().zip(kept) {
+        let file = generated(&paths, family);
+        if all.len() == gone.len() {
+            assert!(!file.exists(), "{case}: {family:?}: a script without names was left");
+            continue;
+        }
+        let after = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{case}: {family:?}: {e}"));
+        assert_eq!(after, kept, "{case}: {family:?}");
+    }
+    fs::remove_dir_all(dir).ok();
+}
+
+/// What `rustyard self uninstall --apps` does. No later start is left to
+/// clean up, so the uninstalls themselves must.
+#[test]
+fn uninstalling_everything_beside_an_unreadable_receipt_leaves_no_old_name() {
+    let (dir, paths) = paths_in("uninstall-everything");
+    receipts::save(&paths, &receipt("bat", "cat", Mode::Retire)).unwrap();
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+
+    let readable = receipts::load_all(&paths);
+    assert_eq!(readable.len(), 2);
+    for r in readable {
+        crate::install::uninstall(&r, &paths, false).unwrap();
+    }
+    crate::self_install::uninstall(&paths).unwrap();
+
+    for family in FAMILIES {
+        let left = fs::read_to_string(generated(&paths, family)).unwrap_or_default();
+        assert_eq!(left, "", "{family:?}: the apps are gone, yet their old names are not");
+        assert!(!generated(&paths, family).exists(), "{family:?}");
+    }
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_beside_an_unreadable_receipt_removes_only_its_own_name() {
+    for gone in [Mode::Redirect, Mode::Retire] {
+        for other in [Mode::Redirect, Mode::Retire] {
+            let (ls, cat) = (takeover("ls", gone), takeover("cat", other));
+            assert_uninstall_removes_only(&[ls.clone(), cat.clone()], &["ls"]);
+            assert_uninstall_removes_only(&[cat, ls], &["ls"]);
+        }
+    }
+}
+
+#[test]
+fn uninstall_beside_an_unreadable_receipt_removes_all_its_own_names() {
+    let all = [
+        takeover("ls", Mode::Redirect),
+        takeover("cat", Mode::Retire),
+        takeover("dir", Mode::Retire),
+    ];
+    assert_uninstall_removes_only(&all, &["ls", "dir"]);
+}
+
+#[test]
+fn uninstall_beside_an_unreadable_receipt_removes_a_script_with_no_name_left() {
+    for mode in [Mode::Redirect, Mode::Retire] {
+        assert_uninstall_removes_only(&[takeover("ls", mode)], &["ls"]);
+    }
+}
+
+#[test]
+fn uninstall_tells_a_name_from_one_it_is_part_of() {
+    for (one, two) in [("l", "ls"), ("s", "ls"), ("python3", "python3.11"), ("g", "g++")] {
+        for mode in [Mode::Redirect, Mode::Retire] {
+            let all = [takeover(one, mode), takeover(two, mode)];
+            assert_uninstall_removes_only(&all, &[one]);
+            assert_uninstall_removes_only(&all, &[two]);
+        }
+    }
+}
+
+/// The helpers in the PowerShell script are numbered: 1 is not 10.
+#[test]
+fn uninstall_tells_a_retired_names_helper_from_one_with_a_longer_number() {
+    let all: Vec<Takeover> = (0..12)
+        .map(|i| takeover(&format!("old-{i}-name"), Mode::Retire))
+        .collect();
+    assert_uninstall_removes_only(&all, &["old-1-name"]);
+}
+
+#[test]
+fn uninstall_beside_an_unreadable_receipt_writes_no_script_that_was_not_there() {
+    let (dir, paths) = paths_in("uninstall-native-only");
+    let r = receipt("eza", "ls", Mode::Redirect);
+    receipts::save(&paths, &receipt("bat", "cat", Mode::Redirect)).unwrap();
+    synced(&paths, &r);
+    fs::write(paths.receipts.join("bat.toml"), "id = [not toml").unwrap();
+
+    crate::install::uninstall(&r, &paths, false).unwrap();
+
+    for family in FAMILIES {
+        let file = generated(&paths, family);
+        assert_eq!(file.exists(), is_native(family), "{family:?}");
+        if file.exists() {
+            let expected = script(family, &[takeover("cat", Mode::Redirect)]);
+            assert_eq!(fs::read_to_string(file).unwrap(), expected, "{family:?}");
+        }
+    }
+    fs::remove_dir_all(dir).ok();
+}
+
+/// Rustyard versions before uninstall removed the names itself left them in
+/// the script.
 #[test]
 fn names_left_by_uninstall_are_behind_once_every_receipt_reads() {
     let (dir, paths) = paths_in("behind-uninstall");
     let r = receipt("eza", "ls", Mode::Redirect);
-    synced(&paths, &r);
+    let before = synced(&paths, &r);
     let other = paths.receipts.join("other.toml");
     fs::write(&other, "id = [not toml").unwrap();
     crate::install::uninstall(&r, &paths, false).unwrap();
+    fs::write(native(&paths), before).unwrap();
     assert!(
         !behind(&paths),
         "sync would change nothing while a receipt is unreadable"

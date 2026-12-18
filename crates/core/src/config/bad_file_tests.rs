@@ -149,8 +149,108 @@ fn save_is_refused_when_a_bad_config_could_not_be_copied() {
     let (mut config, note) = Config::load_noting(&paths);
     assert_default_settings(&config);
     assert!(note.is_some());
+    assert_eq!(kept_files(&paths), ["config.toml.bad"]);
     config.theme = ThemeChoice::Dark;
     assert_save_refused(&config, &paths, original);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The names of every kept copy beside config.toml, sorted.
+fn kept_files(paths: &Paths) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(paths.config_file.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("config.toml."))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Puts `bytes` in config.toml, loads it, and checks that the copy is in
+/// `kept` and that the note names that file.
+fn assert_kept_as(paths: &Paths, bytes: &[u8], kept: &str) -> Config {
+    std::fs::write(&paths.config_file, bytes).unwrap();
+    let (config, note) = Config::load_noting(paths);
+    assert_default_settings(&config);
+    let file = paths.config_file.with_file_name(kept);
+    let copy = std::fs::read(&file).unwrap_or_else(|e| panic!("{kept}: {e}"));
+    assert_eq!(String::from_utf8_lossy(&copy), String::from_utf8_lossy(bytes), "{kept}");
+    let note = note.expect("an unreadable config must be noted");
+    let file = file.display().to_string();
+    // config.toml.bad also begins config.toml.bad2, so look at what follows.
+    let named = note
+        .split_once(&file)
+        .is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    assert!(named, "note must name {file}: {note}");
+    config
+}
+
+const FIRST: &[u8] = b"registry_url = \"https://mine.example\"\r\ntheme = 42\n";
+const SECOND: &[u8] = b"theme = dark\n";
+const THIRD: &[u8] = b"theme = [\xff\n";
+
+#[test]
+fn a_second_bad_config_does_not_replace_the_kept_one() {
+    let dir = crate::archive::tests::temp_dir("config-second-bad");
+    let paths = Paths::under(dir.clone());
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+
+    let config = assert_kept_as(&paths, FIRST, "config.toml.bad");
+    config.save(&paths).unwrap();
+    // The user edits the new file by hand and mistypes.
+    let config = assert_kept_as(&paths, SECOND, "config.toml.bad2");
+    config.save(&paths).unwrap();
+
+    assert_eq!(std::fs::read(bad_file(&paths)).unwrap(), FIRST);
+    assert_eq!(kept_files(&paths), ["config.toml.bad", "config.toml.bad2"]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_third_bad_config_replaces_neither_kept_one() {
+    let dir = crate::archive::tests::temp_dir("config-third-bad");
+    let paths = Paths::under(dir.clone());
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+
+    assert_kept_as(&paths, FIRST, "config.toml.bad");
+    assert_kept_as(&paths, SECOND, "config.toml.bad2");
+    assert_kept_as(&paths, THIRD, "config.toml.bad3");
+
+    let read = |name: &str| std::fs::read(paths.config_file.with_file_name(name)).unwrap();
+    assert_eq!(read("config.toml.bad"), FIRST);
+    assert_eq!(read("config.toml.bad2"), SECOND);
+    assert_eq!(
+        kept_files(&paths),
+        ["config.toml.bad", "config.toml.bad2", "config.toml.bad3"]
+    );
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Rustyard loads its settings more than once per start.
+#[test]
+fn loading_the_same_bad_config_again_makes_no_new_file() {
+    let dir = crate::archive::tests::temp_dir("config-same-bad");
+    let paths = Paths::under(dir.clone());
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+
+    for _ in 0..3 {
+        assert_kept_as(&paths, FIRST, "config.toml.bad");
+        assert_eq!(kept_files(&paths), ["config.toml.bad"]);
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn loading_the_same_second_bad_config_again_makes_no_new_file() {
+    let dir = crate::archive::tests::temp_dir("config-same-second-bad");
+    let paths = Paths::under(dir.clone());
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+
+    assert_kept_as(&paths, FIRST, "config.toml.bad");
+    for _ in 0..3 {
+        assert_kept_as(&paths, SECOND, "config.toml.bad2");
+        assert_eq!(kept_files(&paths), ["config.toml.bad", "config.toml.bad2"]);
+    }
     std::fs::remove_dir_all(dir).ok();
 }
 

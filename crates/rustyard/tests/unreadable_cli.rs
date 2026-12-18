@@ -367,12 +367,22 @@ impl Mcp {
             .recv_timeout(DEADLINE)
             .unwrap_or_else(|e| panic!("no answer to {method}: {e}"));
         let answer: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        assert_eq!(answer["jsonrpc"], "2.0", "{answer}");
         assert_eq!(answer["id"], id, "{answer}");
         assert!(answer["result"].is_object(), "{answer}");
         answer["result"].clone()
     }
 
+    fn initialize(&mut self) {
+        let hello = json!({
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" },
+        });
+        assert_eq!(self.request(0, "initialize", hello)["serverInfo"]["name"], "rustyard");
+        self.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    }
+
     /// Close stdin, which ends the session, and return what stderr had.
+    /// Whatever was still on stdout must be the protocol too.
     fn finish(mut self) -> String {
         drop(self.child.stdin.take());
         let start = Instant::now();
@@ -384,6 +394,16 @@ impl Mcp {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(status.success(), "{status}");
+        loop {
+            match self.lines.recv_timeout(DEADLINE) {
+                Ok(line) => {
+                    let msg: Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+                    assert_eq!(msg["jsonrpc"], "2.0", "{line}");
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(e) => panic!("stdout did not end with `rustyard mcp`: {e}"),
+            }
+        }
         self.errors.take().unwrap().join().unwrap()
     }
 }
@@ -392,11 +412,7 @@ impl Mcp {
 /// the call is the gate, so Rustyard does not ask.
 fn mcp_update(home: &Home) -> Value {
     let mut mcp = Mcp::start(home);
-    let hello = json!({
-        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" },
-    });
-    assert_eq!(mcp.request(0, "initialize", hello)["serverInfo"]["name"], "rustyard");
-    mcp.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    mcp.initialize();
     let result = mcp.request(
         1,
         "tools/call",
@@ -405,6 +421,19 @@ fn mcp_update(home: &Home) -> Value {
     let errors = mcp.finish();
     assert!(errors.contains("refusing non-HTTPS URL"), "{errors}");
     result
+}
+
+/// `request` and `finish` check that stdout holds nothing but the protocol.
+#[test]
+fn mcp_clears_a_leftover_script_on_start() {
+    let home = home_with_a_leftover_script("mcp-cleanup");
+    assert!(home.script().contains("eza-old-name"), "{}", home.script());
+
+    let mut mcp = Mcp::start(&home);
+    mcp.initialize();
+    mcp.finish();
+
+    assert!(!home.script_file().exists(), "{}", home.script());
 }
 
 /// Why the two tests below use Homebrew: no agent may update with Cargo.
