@@ -1134,24 +1134,29 @@ fn hold_open(file: &Path) -> std::fs::File {
 
 #[test]
 fn delete_later_command_retries_and_quotes() {
+    let ping = Path::new(r"C:\Windows\System32\ping.exe");
     let file = temp_dir("i20 cmd").join("rustyard-uninstalled-7.exe");
     let file_text = file.to_string_lossy().into_owned();
     assert!(
         file_text.contains(' '),
         "the test path should hold a space: {file_text}"
     );
-    let command = delete_later_command(&file, 1800, 2).expect("a plain path gives a command");
+    let command = delete_later_command(&file, ping, 1800, 2).expect("a plain path gives a command");
     assert!(
         command.contains(&format!("\"{file_text}\"")),
         "the path is not quoted in: {command}"
     );
     assert!(command.contains("del"), "no del in: {command}");
+    assert!(
+        command.contains(r#""C:\Windows\System32\ping.exe" -n 3 "#),
+        "ping has no full path in: {command}"
+    );
     assert!(command.contains("1800"), "the tries count is not in: {command}");
 
     let with_percent = temp_dir("i20-pct").join("100%done").join("rustyard-uninstalled-7.exe");
-    assert_eq!(delete_later_command(&with_percent, 1800, 2), None);
+    assert_eq!(delete_later_command(&with_percent, ping, 1800, 2), None);
     let with_quote = PathBuf::from("C:\\a\"b\\rustyard-uninstalled-7.exe");
-    assert_eq!(delete_later_command(&with_quote, 1800, 2), None);
+    assert_eq!(delete_later_command(&with_quote, ping, 1800, 2), None);
 }
 
 #[cfg(windows)]

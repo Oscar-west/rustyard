@@ -345,19 +345,23 @@ fn delete_running(exe: &Path) -> Result<String> {
 const PARKED_PREFIX: &str = "rustyard-uninstalled-";
 
 /// A `cmd /d /c` line that tries `tries` times, `wait_secs` apart, to delete
-/// `file`, and stops once it is gone. None when the path holds `"` or `%`,
-/// which cmd would read as its own syntax.
+/// `file`, and stops once it is gone. `ping` is the full path of the program
+/// that waits. None when cmd cannot delete `file`: a path that is not Unicode,
+/// that holds `"` or `%`, which cmd would read as its own syntax, or that is
+/// longer than cmd can open.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn delete_later_command(file: &Path, tries: u32, wait_secs: u32) -> Option<String> {
-    let p = file.to_string_lossy();
-    if p.contains(['"', '%']) {
+pub(crate) fn delete_later_command(file: &Path, ping: &Path, tries: u32, wait_secs: u32) -> Option<String> {
+    /// Windows' MAX_PATH, which counts the NUL at the end.
+    const MAX_PATH: usize = 260;
+    let (p, ping) = (file.to_str()?, ping.to_str()?);
+    if p.contains(['"', '%']) || ping.contains(['"', '%']) || p.encode_utf16().count() >= MAX_PATH {
         return None;
     }
     let pings = wait_secs.saturating_add(1);
     // `%i`, not `%%i`: this is a command line, not a batch file. Plain `exit`,
     // because `exit /b` does not break out of `for /l`.
     Some(format!(
-        "for /l %i in (1,1,{tries}) do @(if exist \"{p}\" (del /f /q \"{p}\" >nul 2>&1 & ping -n {pings} 127.0.0.1 >nul) else exit 0)"
+        "for /l %i in (1,1,{tries}) do @(if exist \"{p}\" (del /f /q \"{p}\" >nul 2>&1 & \"{ping}\" -n {pings} 127.0.0.1 >nul) else exit 0)"
     ))
 }
 
@@ -373,17 +377,12 @@ pub(crate) fn delete_later(file: &Path, tries: u32, wait_secs: u32) -> std::io::
 
     // Absolute, because `cmd` runs in another folder.
     let file = std::path::absolute(file)?;
-    let command = delete_later_command(&file, tries, wait_secs).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "cmd cannot quote a path holding \" or %",
-        )
-    })?;
-    let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
     let system = system_dir()?;
+    let command = delete_later_command(&file, &system.join("ping.exe"), tries, wait_secs)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "cmd cannot delete this path"))?;
+    let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
     let cmd = wide(system.join("cmd.exe").as_os_str());
-    // As the working folder, System32 leaves the caller's folder free and
-    // makes `cmd` find Windows' own ping.
+    // As the working folder, System32 leaves the caller's folder free.
     let folder = wide(system.as_os_str());
     let mut line = wide(format!("cmd /d /c {command}").as_ref());
     let startup = STARTUPINFOW {
@@ -467,11 +466,12 @@ fn remove_leftovers(exe: &Path) {
 /// Install `from` as this user's Rustyard.
 #[cfg(windows)]
 pub fn install(paths: &Paths, version: &str, from: &Path) -> Result<Installed> {
+    // Best effort: a copy an earlier uninstall could not delete goes now. With
+    // RUSTYARD_HOME set too, because uninstall parks in Temp then as well.
+    clean_parked(&std::env::temp_dir());
     if paths.isolated {
         install_with(paths, version, from, &mut Untouched(ISOLATED))
     } else {
-        // Best effort: a copy an earlier uninstall could not delete goes now.
-        clean_parked(&std::env::temp_dir());
         install_with(paths, version, from, &mut Registry::real())
     }
 }
@@ -485,10 +485,11 @@ pub fn install(_: &Paths, _: &str, _: &Path) -> Result<Installed> {
 
 /// Remove this user's installed Rustyard.
 pub fn uninstall(paths: &Paths) -> Result<Vec<String>> {
+    // Best effort, as in `install`.
+    #[cfg(windows)]
+    clean_parked(&std::env::temp_dir());
     #[cfg(windows)]
     if !paths.isolated {
-        // Best effort, as in `install`.
-        clean_parked(&std::env::temp_dir());
         return uninstall_with(paths, &mut Registry::real());
     }
     #[cfg(windows)]
