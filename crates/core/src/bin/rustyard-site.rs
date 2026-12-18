@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn the_get_page_offers_the_windows_installer_the_site_serves() {
-        let index = Index::parse(BUNDLED.as_bytes()).unwrap();
+        let index = Index::parse(bundled().as_bytes()).unwrap();
         let (name, script) = STATIC_FILES.iter().find(|(n, _)| *n == "install.ps1").unwrap();
         assert_eq!(format!("{SITE}/{name}"), "https://rustyard.store/install.ps1");
         let script = std::str::from_utf8(script).unwrap();

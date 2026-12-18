@@ -373,7 +373,12 @@ pub fn update(
     install::make_executable(&new)?;
     check_runs(&new, &release.version)?;
     progress(Progress::Install);
-    swap(&new, exe)
+    swap(&new, exe)?;
+    if crate::self_install::is_installed_copy(paths, exe) {
+        // The update itself succeeded; a stale Installed apps entry is no reason to fail it.
+        let _ = crate::self_install::record_update_here(paths, version::display(&release.version));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

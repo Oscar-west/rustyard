@@ -78,7 +78,8 @@ fn same_entry(entry: &str, dir: &str) -> bool {
 }
 
 /// `path` with `dir` appended, or `None` when it is already there. Windows
-/// compares PATH entries without regard to case.
+/// compares PATH entries without regard to case. Everything else stays as it
+/// was, a trailing `;` included.
 pub fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
     if dir.contains(';') {
         bail!("the directory path contains a `;`, which would split it in PATH");
@@ -86,24 +87,23 @@ pub fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
     if path.split(';').any(|entry| same_entry(entry, dir)) {
         return Ok(None);
     }
-    let path = path.trim_end_matches(';');
     Ok(Some(if path.is_empty() {
         dir.to_owned()
+    } else if path.ends_with(';') {
+        format!("{path}{dir};")
     } else {
         format!("{path};{dir}")
     }))
 }
 
-/// `path` without `dir` and without empty entries, or `None` when `dir` is
-/// not in it. Other entries keep their order and stay unexpanded.
+/// `path` without `dir`, or `None` when `dir` is not in it. Each match goes
+/// with the `;` after it, or as the last entry with the `;` before it.
+/// Nothing else changes, empty entries and unexpanded variables included.
 pub fn without_dir(path: &str, dir: &str) -> Option<String> {
     if !path.split(';').any(|entry| same_entry(entry, dir)) {
         return None;
     }
-    let kept: Vec<&str> = path
-        .split(';')
-        .filter(|entry| !entry.is_empty() && !same_entry(entry, dir))
-        .collect();
+    let kept: Vec<&str> = path.split(';').filter(|entry| !same_entry(entry, dir)).collect();
     Some(kept.join(";"))
 }
 
@@ -249,7 +249,10 @@ mod tests {
             with_dir("C:\\a;C:\\b", "C:\\bin").unwrap().as_deref(),
             Some("C:\\a;C:\\b;C:\\bin")
         );
-        assert_eq!(with_dir("C:\\a;", "C:\\bin").unwrap().as_deref(), Some("C:\\a;C:\\bin"));
+        assert_eq!(
+            with_dir("C:\\a;", "C:\\bin").unwrap().as_deref(),
+            Some("C:\\a;C:\\bin;")
+        );
         assert_eq!(with_dir("", "C:\\bin").unwrap().as_deref(), Some("C:\\bin"));
     }
 

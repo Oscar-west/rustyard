@@ -153,16 +153,13 @@ pub fn install_with(paths: &Paths, version: &str, from: &Path, sys: &mut dyn Sys
     if let Some(why) = sys.left_alone() {
         steps.push(why.to_owned());
     } else {
-        let size_kb = fs::metadata(&exe)?.len().div_ceil(1024);
-        sys.set_uninstall_entry(&uninstall_entry(
-            paths,
-            version,
-            u32::try_from(size_kb).unwrap_or(u32::MAX),
-        ))?;
+        set_entry(paths, version, sys)?;
         steps.push("Listed Rustyard in Installed apps, where it can be uninstalled.".to_owned());
         match with_dir(&sys.user_path()?, &home_text)? {
             Some(path) => {
                 sys.set_user_path(&path)?;
+                // Kept across reinstalls: the entry stays Rustyard's.
+                fs::write(path_marker(paths), b"")?;
                 steps.push(format!(
                     "Added {home_text} to your user PATH. Newly opened terminals will find rustyard."
                 ));
@@ -171,6 +168,40 @@ pub fn install_with(paths: &Paths, version: &str, from: &Path, sys: &mut dyn Sys
         }
     }
     Ok(Installed { exe, steps })
+}
+
+/// Present only when install put own_home on the user PATH, so uninstall
+/// takes away only an entry Rustyard added.
+fn path_marker(paths: &Paths) -> PathBuf {
+    paths.own_home.join(".added-to-path")
+}
+
+fn set_entry(paths: &Paths, version: &str, sys: &mut dyn System) -> Result<()> {
+    let size_kb = fs::metadata(installed_exe(paths))?.len().div_ceil(1024);
+    sys.set_uninstall_entry(&uninstall_entry(
+        paths,
+        version,
+        u32::try_from(size_kb).unwrap_or(u32::MAX),
+    ))
+}
+
+/// After a self update of the installed copy: Installed apps shows the new
+/// version and size. Nothing installed, nothing changed.
+pub fn record_update(paths: &Paths, version: &str, sys: &mut dyn System) -> Result<()> {
+    if !installed_exe(paths).exists() || sys.left_alone().is_some() {
+        return Ok(());
+    }
+    set_entry(paths, version, sys)
+}
+
+/// [`record_update`] in this user's registry. Only Windows has Installed apps.
+pub fn record_update_here(paths: &Paths, version: &str) -> Result<()> {
+    #[cfg(windows)]
+    if !paths.isolated {
+        return record_update(paths, version, &mut Registry::real());
+    }
+    let _ = (paths, version);
+    Ok(())
 }
 
 /// Copy under a temporary name first, so `exe` is never half written.
@@ -211,10 +242,18 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
         if was_installed {
             steps.push("Removed Rustyard from Installed apps.".to_owned());
         }
+        let marker = path_marker(paths);
         if let Some(path) = without_dir(&sys.user_path()?, &home_text) {
-            sys.set_user_path(&path)?;
-            steps.push(format!("Removed {home_text} from your user PATH."));
+            if marker.exists() {
+                sys.set_user_path(&path)?;
+                steps.push(format!("Removed {home_text} from your user PATH."));
+            } else {
+                steps.push(format!(
+                    "Left {home_text} on your user PATH, because it was there before Rustyard."
+                ));
+            }
         }
+        let _ = fs::remove_file(&marker);
     }
 
     if was_installed {
