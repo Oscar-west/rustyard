@@ -298,6 +298,9 @@ impl Rustyard {
             .iter()
             // Partial ones, and those with a caveat, deserve a look one by one.
             .filter(|(_, a, rel, caveat)| *rel == Relation::Direct && !caveat && self.replaceable(a))
+            // A row covers what its app was suggested for; the names it takes
+            // over can belong to other programs.
+            .filter(|(_, a, ..)| self.standing(a.id()) == (Relation::Direct, None))
             .map(|(_, a, ..)| a.id().to_string())
             .filter(|id| self.receipt(id).is_none() && !self.busy.contains_key(id.as_str()));
         // eza and lsd both stand in for ls: the first keeps it, and the other

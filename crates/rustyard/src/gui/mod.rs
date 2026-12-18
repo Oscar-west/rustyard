@@ -1381,6 +1381,44 @@ mod tests {
     }
 
     #[test]
+    fn replace_all_does_not_take_over_a_program_it_only_partly_replaces() {
+        let mut app = opened();
+        let os = app.host.platform.os;
+        let runs = |a: &&App| a.manifest.kind == Kind::Application && a.supports(os);
+        let mut ids = app.index.apps.iter().filter(runs).map(|a| a.id().to_string());
+        let (first, second) = (ids.next().unwrap(), ids.next().unwrap());
+        drop(ids);
+        let found = |name: &str, commands: &[&str], alternatives: &[(&String, Relation)]| Found {
+            incumbent: name.into(),
+            path: format!("/usr/bin/{name}"),
+            commands: commands.iter().map(|c| c.to_string()).collect(),
+            alternatives: alternatives
+                .iter()
+                .map(|(id, rel)| (id.to_string(), *rel, None))
+                .collect(),
+            partial: Vec::new(),
+        };
+        // The second app is suggested only for UniGetUI, which has no command,
+        // but the name it would take over is winget's.
+        app.found = Some(vec![
+            found("UniGetUI", &[], &[(&second, Relation::Direct)]),
+            found(
+                "winget",
+                &["winget"],
+                &[(&first, Relation::Direct), (&second, Relation::Partial)],
+            ),
+        ]);
+        let rows = app.swap_rows();
+        let (old, a, rel, _) = &rows[0];
+        assert_eq!(
+            (old.as_str(), a.id(), *rel),
+            ("UniGetUI", second.as_str(), Relation::Direct)
+        );
+        assert_eq!(app.old_names(&second), ["winget"]);
+        assert_eq!(app.replace_all(&rows), [first]);
+    }
+
+    #[test]
     fn logos_are_loaded_once_per_url() {
         let mut app = opened();
         let urls: std::collections::HashSet<_> = app.index.apps.iter().filter_map(|a| a.meta.icon.clone()).collect();
