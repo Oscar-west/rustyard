@@ -251,10 +251,12 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
             steps.push("Removed Rustyard from Installed apps.".to_owned());
         }
         let marker = path_marker(paths);
-        // No expansion: only the literal entry install wrote is Rustyard's.
+        // Literal entries first, so a user's `%VAR%` entry beside ours stays;
+        // expanded only when a PATH editor rewrote ours as `%VAR%`.
         let mut path = sys.user_path()?;
         if marker.exists()
-            && let Some(kept) = without_dir(&path, &home_text)
+            && let Some(kept) =
+                without_dir(&path, &home_text).or_else(|| without_dir_expanded(&path, &home_text, &|e| sys.expand(e)))
         {
             sys.set_user_path(&kept)?;
             steps.push(format!("Removed {home_text} from your user PATH."));
