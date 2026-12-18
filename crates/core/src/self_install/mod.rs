@@ -252,17 +252,22 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
         }
         let marker = path_marker(paths);
         // No expansion: only the literal entry install wrote is Rustyard's.
-        if let Some(path) = without_dir(&sys.user_path()?, &home_text) {
-            if marker.exists() {
-                sys.set_user_path(&path)?;
-                steps.push(format!("Removed {home_text} from your user PATH."));
-            } else {
-                steps.push(format!(
-                    "Left {home_text} on your user PATH, because it was there before Rustyard."
-                ));
-            }
+        let mut path = sys.user_path()?;
+        if marker.exists()
+            && let Some(kept) = without_dir(&path, &home_text)
+        {
+            sys.set_user_path(&kept)?;
+            steps.push(format!("Removed {home_text} from your user PATH."));
+            path = kept;
         }
         let _ = fs::remove_file(&marker);
+        // Any entry still naming home, `%VAR%` forms too, is the user's.
+        let expand = |entry: &str| sys.expand(entry);
+        if matches!(with_dir_expanded(&path, &home_text, &expand), Ok(None)) {
+            steps.push(format!(
+                "Left {home_text} on your user PATH, because it was there before Rustyard."
+            ));
+        }
     }
 
     if was_installed {
