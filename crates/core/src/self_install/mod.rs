@@ -161,9 +161,13 @@ pub fn install_with(paths: &Paths, version: &str, from: &Path, sys: &mut dyn Sys
         steps.push("Listed Rustyard in Installed apps, where it can be uninstalled.".to_owned());
         match with_dir_expanded(&sys.user_path()?, &home_text, &|e| sys.expand(e))? {
             Some(path) => {
-                sys.set_user_path(&path)?;
-                // Kept across reinstalls: the entry stays Rustyard's.
+                // Marker before PATH, so a crash or failure never leaves an
+                // unowned entry. Kept across reinstalls: the entry stays Rustyard's.
                 fs::write(path_marker(paths), b"")?;
+                if let Err(e) = sys.set_user_path(&path) {
+                    let _ = fs::remove_file(path_marker(paths));
+                    return Err(e);
+                }
                 steps.push(format!(
                     "Added {home_text} to your user PATH. Newly opened terminals will find rustyard."
                 ));
