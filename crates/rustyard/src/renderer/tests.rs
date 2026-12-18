@@ -173,3 +173,43 @@ fn log_line_creates_the_folder_and_appends_lines_in_order() {
     assert!(lines[0].contains("first message"));
     assert!(lines[1].contains("second message"));
 }
+
+#[test]
+fn proof_two_instances_starting_together_pin_software_forever() {
+    let tmp = TempDir::new("proof-race");
+    let a = Marks::new(tmp.path());
+    assert_eq!(a.choose(false), Choice::Dx12);
+    let b = Marks::new(tmp.path());
+    let b_choice = b.choose(false);
+    a.confirm();
+    let later = Marks::new(tmp.path()).choose(false);
+    assert_eq!(
+        (b_choice, later),
+        (Choice::Dx12, Choice::Dx12),
+        "healthy DX12 machine was switched to software permanently"
+    );
+}
+
+#[test]
+fn running_copys_start_mark_is_never_taken_for_a_crash() {
+    let tmp = TempDir::new("running-copy");
+    let a = Marks::new(tmp.path());
+    assert_eq!(a.choose(false), Choice::Dx12);
+    let b = Marks::new(tmp.path());
+    assert_eq!(b.choose(false), Choice::Dx12);
+    let c = Marks::new(tmp.path());
+    assert_eq!(c.choose(false), Choice::Dx12);
+    assert!(a.dx12_unconfirmed());
+}
+
+#[test]
+fn copy_that_died_before_its_first_frame_is_still_detected() {
+    let tmp = TempDir::new("died-dropped");
+    let a = Marks::new(tmp.path());
+    assert_eq!(a.choose(false), Choice::Dx12);
+    drop(a);
+    assert_eq!(
+        Marks::new(tmp.path()).choose(false),
+        Choice::Software { last_start_died: true }
+    );
+}

@@ -1,24 +1,39 @@
 //! A Windows driver can fail DX12 in ways iced cannot fall back from: a
-//! panic, or the process dying outright. A mark on disk is left while a
-//! DX12 start has shown no frame, so the next start (or a relaunch right
-//! away) uses software rendering instead. The failure is remembered for this
-//! version only: an update may bring a wgpu that works with the driver.
+//! panic, or the process dying outright. Each DX12 start leaves its own mark
+//! on disk until its first frame. A mark whose copy is gone means that start
+//! died, so later starts use software rendering. The failure is remembered
+//! for this version only: an update may bring a wgpu that works with the
+//! driver.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use std::collections::HashSet;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Prefix of the start marks; also matches the single mark older versions wrote.
 const STARTED: &str = "renderer-dx12-start";
 const FAILED: &str = "renderer-dx12-failed";
+
+static NEXT_MARK: AtomicU64 = AtomicU64::new(0);
+
+/// Start marks owned by live `Marks` in this process.
+static LIVE: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub struct Marks {
     dir: PathBuf,
     version: String,
+    /// This start's mark, held open while it is unconfirmed.
+    own: Mutex<Option<(PathBuf, File)>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +55,7 @@ impl Marks {
         Marks {
             dir: dir.into(),
             version: version.to_string(),
+            own: Mutex::new(None),
         }
     }
 
@@ -51,28 +67,83 @@ impl Marks {
         if user_chose {
             return Choice::User;
         }
-        if self.failed_in_this_version() {
-            return Choice::Software { last_start_died: false };
-        }
-        if self.dx12_unconfirmed() {
+        if self.sweep_dead_starts() {
             self.fail();
             return Choice::Software { last_start_died: true };
         }
-        let _ = fs::create_dir_all(&self.dir).and_then(|()| fs::write(self.dir.join(STARTED), b""));
+        if self.failed_in_this_version() {
+            return Choice::Software { last_start_died: false };
+        }
+        self.mark_start();
         Choice::Dx12
     }
 
     pub fn dx12_unconfirmed(&self) -> bool {
-        self.dir.join(STARTED).exists()
+        lock(&self.own).is_some()
     }
 
     pub fn confirm(&self) {
-        let _ = fs::remove_file(self.dir.join(STARTED));
+        self.release(true);
     }
 
     pub fn fail(&self) {
         let _ = fs::write(self.dir.join(FAILED), &self.version);
         self.confirm();
+    }
+
+    /// Removes start marks no running copy owns; true if there were any.
+    fn sweep_dead_starts(&self) -> bool {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return false;
+        };
+        let live = lock(&LIVE);
+        let mut died = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_start = entry.file_name().to_str().is_some_and(|n| n.starts_with(STARTED));
+            // On Windows a running copy holds its mark open without sharing,
+            // so only a dead copy's mark can be removed.
+            if is_start && !live.contains(&path) && fs::remove_file(&path).is_ok() {
+                died = true;
+            }
+        }
+        died
+    }
+
+    fn mark_start(&self) {
+        let n = NEXT_MARK.fetch_add(1, Ordering::Relaxed);
+        let path = self.dir.join(format!("{STARTED}-{}-{n}", std::process::id()));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let Ok(file) = fs::create_dir_all(&self.dir).and_then(|()| options.open(&path)) else {
+            return;
+        };
+        lock(&LIVE).insert(path.clone());
+        if let Some((old, _)) = lock(&self.own).replace((path, file)) {
+            lock(&LIVE).remove(&old);
+        }
+    }
+
+    /// Closes this start's mark; `remove` also deletes it.
+    fn release(&self, remove: bool) {
+        let Some((path, file)) = lock(&self.own).take() else {
+            return;
+        };
+        drop(file);
+        if remove {
+            let _ = fs::remove_file(&path);
+        }
+        lock(&LIVE).remove(&path);
+    }
+}
+
+impl Drop for Marks {
+    /// The mark stays on disk: an unconfirmed `Marks` dropped stands for a
+    /// copy that died before its first frame.
+    fn drop(&mut self) {
+        self.release(false);
     }
 }
 
