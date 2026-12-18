@@ -265,3 +265,61 @@ fn a_profile_that_cannot_be_written_errors_with_its_name_and_stays_unchanged() {
     assert_eq!(names, ["rc"]);
     assert!(err.contains("rc"), "error does not name the profile: {err}");
 }
+
+/// True when `names` holds a leftover temp file.
+fn has_temp(names: &[String]) -> bool {
+    names.iter().any(|n| n.contains(".rustyard-tmp"))
+}
+
+#[test]
+fn a_hard_linked_profile_keeps_every_name_in_step() {
+    let dir = crate::archive::tests::temp_dir("profile-hardlink");
+    let dotfiles = dir.join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let repo_copy = dotfiles.join("profile.ps1");
+    fs::write(&repo_copy, "old\n").unwrap();
+    let link = dir.join("profile.ps1");
+    fs::hard_link(&repo_copy, &link).unwrap();
+
+    let r = write_profile(&link, b"new\n").map_err(|e| e.to_string());
+    let via_link = fs::read_to_string(&link);
+    let via_repo = fs::read_to_string(&repo_copy);
+    let names = names_in(&dir);
+    let dot_names = names_in(&dotfiles);
+    fs::remove_dir_all(&dir).ok();
+
+    assert_eq!(r, Ok(()));
+    assert_eq!(via_link.unwrap(), "new\n");
+    assert_eq!(via_repo.unwrap(), "new\n", "the other name lost the link");
+    assert!(!has_temp(&names), "temp file left: {names:?}");
+    assert!(!has_temp(&dot_names), "temp file left: {dot_names:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_profile_that_may_not_be_deleted_is_written_in_place() {
+    let dir = crate::archive::tests::temp_dir("profile-nodelete");
+    let file = dir.join("profile.ps1");
+    fs::write(&file, "old\n").unwrap();
+    // Everyone may write the profile but neither delete it nor delete it from the folder.
+    let denied_file = icacls(&file, &["/deny", "*S-1-1-0:(DE)"]);
+    let denied_dir = icacls(&dir, &["/deny", "*S-1-1-0:(DC)"]);
+
+    let r = write_profile(&file, b"new\n").map_err(|e| e.to_string());
+    let bytes = fs::read(&file);
+    let names = names_in(&dir);
+
+    let restored_file = icacls(&file, &["/remove:d", "*S-1-1-0"]);
+    let restored_dir = icacls(&dir, &["/remove:d", "*S-1-1-0"]);
+    fs::remove_dir_all(&dir).ok();
+
+    assert!(denied_file && denied_dir, "could not set the deny entries");
+    assert!(
+        restored_file && restored_dir,
+        "could not remove the deny entries on {}",
+        dir.display()
+    );
+    assert_eq!(r, Ok(()), "dir {names:?}");
+    assert_eq!(bytes.unwrap(), b"new\n");
+    assert!(!has_temp(&names), "temp file left: {names:?}");
+}
