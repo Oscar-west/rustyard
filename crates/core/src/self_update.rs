@@ -513,6 +513,7 @@ mod tests {
             "{}",
             cargo.sentence()
         );
+        assert!(cargo.sentence().contains("--locked"), "{}", cargo.sentence());
         let deb = managed_elsewhere(Path::new("/usr/bin/rustyard")).unwrap();
         assert!(deb.command.is_none() && !deb.sentence().contains('`'));
     }
