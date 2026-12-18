@@ -41,6 +41,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+#[path = "rustyard-registry/review.rs"]
+mod review;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -61,8 +64,9 @@ fn main() -> ExitCode {
             }
         }
         ["check", dir, ids @ ..] => check(Path::new(dir), ids),
+        ["review", dir, out, files @ ..] => review_files(Path::new(dir), Path::new(out), files),
         _ => Err(vec![
-            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] | check <dir> [<id>...]"
+            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] | check <dir> [<id>...] | review <dir> <out.md> <manifest.toml>..."
                 .into(),
         ]),
     };
@@ -272,6 +276,7 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
                     .then(|| format!("https://avatars.githubusercontent.com/u/{}?s=128&v=4", info.owner.id))
             }),
             unofficial: m.unofficial.clone(),
+            keywords: m.keywords.clone(),
             partial_rust: share == RustShare::Partial,
             repo_id: (info.id != 0).then_some(info.id),
             owner_id: Some(info.owner.id),
@@ -550,6 +555,36 @@ fn check(dir: &Path, ids: &[&str]) -> Result<(), Vec<String>> {
     Ok(())
 }
 
+/// Review manifests submitted in a pull request (see `review`), writing the
+/// comment to `out`, or an empty file when none needs it. Fails when one is
+/// not ready to merge.
+fn review_files(dir: &Path, out: &Path, files: &[&str]) -> Result<(), Vec<String>> {
+    let policy = match std::fs::read_to_string(dir.join("security.toml")) {
+        Ok(t) => Policy::parse(&t).map_err(|e| vec![format!("security.toml: {e}")])?,
+        Err(_) => Policy::default(),
+    };
+    let mut vt = review::VirusTotal::from_env();
+    let sections: Vec<review::Section> = files
+        .iter()
+        .filter_map(|f| {
+            review::review_one(
+                dir,
+                Path::new(f),
+                &policy,
+                vt.as_mut().map(|v| v as &mut dyn review::Scanner),
+            )
+        })
+        .collect();
+    let text = review::comment(&sections).unwrap_or_default();
+    std::fs::write(out, &text).map_err(|e| vec![format!("{}: {e}", out.display())])?;
+    print!("{text}");
+    if sections.iter().all(|s| s.ok) {
+        Ok(())
+    } else {
+        Err(vec!["a submitted app is not ready to merge".into()])
+    }
+}
+
 /// Leave out applications that are blocked as a whole.
 fn without_blocked(manifests: Vec<Manifest>, policy: &Policy) -> Vec<Manifest> {
     manifests
@@ -571,7 +606,7 @@ fn reuse(manifests: Vec<Manifest>, previous: Vec<App>, policy: &Policy) -> (Vec<
     let (mut same, mut changed) = (Vec::new(), Vec::new());
     for m in manifests {
         match known.remove(&m.id) {
-            Some(mut a) if a.manifest == m && !release_blocked(&a, policy) => {
+            Some(mut a) if same_manifest(&a, &m) && !release_blocked(&a, policy) => {
                 relabel(&mut a, now_secs());
                 same.push(a)
             }
@@ -579,6 +614,14 @@ fn reuse(manifests: Vec<Manifest>, previous: Vec<App>, policy: &Policy) -> (Vec<
         }
     }
     (same, changed)
+}
+
+/// The index's copy of a manifest leaves out what it carries in `meta`.
+fn same_manifest(previous: &App, m: &Manifest) -> bool {
+    let mut known = previous.manifest.clone();
+    known.unofficial.clone_from(&previous.meta.unofficial);
+    known.keywords.clone_from(&previous.meta.keywords);
+    known == *m
 }
 
 /// The previous entry, with its release, but with what was just learnt
@@ -1166,6 +1209,19 @@ mod tests {
     }
 
     const TAR: &str = "tool-x86_64-unknown-linux-gnu.tar.gz";
+
+    #[test]
+    fn an_entry_with_unofficial_and_keywords_is_reused_until_they_change() {
+        let mut m = app("v1", Some(1), Some(9), &[]).manifest;
+        m.unofficial = Some("Discord".into());
+        m.keywords = vec!["chat".into()];
+        let mut prev = app("v1", Some(1), Some(9), &[]);
+        prev.meta.unofficial.clone_from(&m.unofficial);
+        prev.meta.keywords.clone_from(&m.keywords);
+        assert!(same_manifest(&prev, &m));
+        m.keywords.push("voice".into());
+        assert!(!same_manifest(&prev, &m));
+    }
 
     #[test]
     fn a_recreated_repository_is_held_unless_accepted() {
