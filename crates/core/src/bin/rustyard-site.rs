@@ -2616,6 +2616,34 @@ fn alternatives_page(
     layout(&title, &intro, &path, &body)
 }
 
+/// Apps, by id, that [`replacing_app`] shows without their logo, because its
+/// owner wants to be asked first.
+const NAME_ONLY: [&str; 2] = [
+    // OpenAI asks for permission to use its logos, the Codex one included:
+    // https://openai.com/brand/
+    "codex",
+    // Microsoft Edit. Microsoft's product icons need a licence:
+    // https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general
+    "edit",
+];
+
+/// An app under a program it replaces on /alternatives/: its small logo, if
+/// the site has it (see [`local_icons`]), and its name. They share an element
+/// with the comma before the next app, so that a line break cannot part them.
+fn replacing_app(app: &App, last: bool) -> String {
+    let icon = app.meta.icon.as_deref().filter(|u| u.starts_with("/icons/"));
+    let logo = match icon {
+        Some(url) if !NAME_ONLY.contains(&app.id()) => format!(
+            r#"<img src="{}" width="16" height="16" alt="" loading="lazy">"#,
+            esc(url)
+        ),
+        _ => String::new(),
+    };
+    let partly = if app.partial_rust() { " (partly Rust)" } else { "" };
+    let comma = if last { "" } else { "," };
+    format!("<span>{logo}{}{partly}{comma}</span>", esc(&app.manifest.name))
+}
+
 /// Every program with a Rust alternative, so each of those pages is one
 /// click from anywhere.
 fn alternatives_index(index: &Index) -> String {
@@ -2624,19 +2652,14 @@ fn alternatives_index(index: &Index) -> String {
         .iter()
         .map(|i| {
             let found = index.alternatives_for(i);
-            let names = found
+            let apps = found
                 .iter()
-                .map(|(a, ..)| {
-                    if a.partial_rust() {
-                        format!("{} (partly Rust)", a.manifest.name)
-                    } else {
-                        a.manifest.name.clone()
-                    }
-                })
+                .enumerate()
+                .map(|(n, (app, ..))| replacing_app(app, n + 1 == found.len()))
                 .collect();
-            (i, names)
+            (i, apps)
         })
-        .filter(|(_, names): &(_, Vec<String>)| !names.is_empty())
+        .filter(|(_, apps): &(_, Vec<String>)| !apps.is_empty())
         .collect();
     rows.sort_by_key(|(i, _)| i.name.to_lowercase());
     let letter = |name: &str| -> char {
@@ -2671,7 +2694,7 @@ fn alternatives_index(index: &Index) -> String {
         .expect("the website build stops on a logo without its record");
     let mut credits = String::new();
     let mut current = None;
-    for (inc, names) in &rows {
+    for (inc, apps) in &rows {
         let l = letter(&inc.name);
         if current != Some(l) {
             if current.is_some() {
@@ -2708,7 +2731,7 @@ fn alternatives_index(index: &Index) -> String {
             "<li><a href=\"/alternatives/{}/\">{tile}<strong>{}</strong><span>{}</span></a></li>",
             esc(&inc.id),
             esc(&inc.name),
-            esc(&names.join(", "))
+            apps.join(" ")
         );
     }
     if current.is_some() {
@@ -2956,6 +2979,109 @@ mod tests {
         let app = index.apps.iter_mut().find(|a| a.id() == id).unwrap();
         app.meta.icon = Some("/icons/abc.png".into());
         assert!(tile(app).contains(r#"src="/icons/abc.png""#));
+    }
+
+    /// The apps on a program's second line on /alternatives/: each one's logo
+    /// tag, empty without a logo, and the text after it.
+    fn second_line(html: &str, program: &str) -> Vec<(String, String)> {
+        let start = format!("<li><a href=\"/alternatives/{program}/\">");
+        let (_, entry) = html.split_once(start.as_str()).unwrap();
+        let (entry, _) = entry.split_once("</span></span></a></li>").unwrap();
+        let (_, apps) = entry.split_once("</strong><span><span>").unwrap();
+        apps.split("</span> <span>")
+            .map(|app| app.split_at(app.find('>').map_or(0, |end| end + 1)))
+            .map(|(logo, text)| (logo.to_string(), text.to_string()))
+            .collect()
+    }
+
+    /// The logo tag directly before `name` on a program's second line.
+    fn logo_before(html: &str, program: &str, name: &str) -> String {
+        let apps = second_line(html, program);
+        let app = apps.iter().find(|(_, text)| text.trim_end_matches(',') == name);
+        app.unwrap_or_else(|| panic!("no {name} for {program}: {apps:?}"))
+            .0
+            .clone()
+    }
+
+    fn small_logo(src: &str) -> String {
+        format!(r#"<img src="{src}" width="16" height="16" alt="" loading="lazy">"#)
+    }
+
+    #[test]
+    fn a_replacing_app_shows_its_logo_only_from_the_site() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        for (icon, logo) in [
+            (Some("/icons/x.png"), small_logo("/icons/x.png")),
+            (Some("https://a.example/x.png"), String::new()),
+            (None, String::new()),
+        ] {
+            let app = index.apps.iter_mut().find(|a| a.id() == "rustdesk").unwrap();
+            app.meta.icon = icon.map(String::from);
+            let html = alternatives_index(&index);
+            assert_eq!(logo_before(&html, "teamviewer", "RustDesk"), logo, "{icon:?}");
+        }
+    }
+
+    #[test]
+    fn name_only_apps_are_in_the_registry() {
+        // Not the bundled index, which can be older than the registry.
+        let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/apps");
+        for id in NAME_ONLY {
+            assert!(apps.join(format!("{id}.toml")).is_file(), "{id} is not an app");
+        }
+    }
+
+    #[test]
+    fn name_only_apps_never_show_their_logo_beside_a_program() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        for id in NAME_ONLY {
+            let app = index.apps.iter_mut().find(|a| a.manifest.name == "RustDesk").unwrap();
+            app.manifest.id = id.into();
+            app.meta.icon = Some("/icons/x.png".into());
+            assert!(tile(app).starts_with("<img "), "{id} keeps its logo elsewhere");
+            let html = alternatives_index(&index);
+            assert_eq!(logo_before(&html, "teamviewer", "RustDesk"), "", "{id}");
+        }
+    }
+
+    #[test]
+    fn several_replacing_apps_keep_their_order_and_their_own_logos() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let program = index
+            .incumbents
+            .iter()
+            .max_by_key(|i| index.alternatives_for(i).len())
+            .unwrap()
+            .clone();
+        let ids: Vec<String> = index
+            .alternatives_for(&program)
+            .iter()
+            .map(|(a, ..)| a.id().to_string())
+            .collect();
+        assert!(ids.len() > 3, "{} has few alternatives", program.id);
+        for (n, id) in ids.iter().enumerate() {
+            let app = index.apps.iter_mut().find(|a| a.id() == id).unwrap();
+            app.meta.icon = (n % 2 == 0).then(|| format!("/icons/{id}.png"));
+            app.meta.partial_rust = n == 1;
+            if n == 0 {
+                app.manifest.name.push_str(" <&>");
+            }
+        }
+        let apps = index.alternatives_for(&program);
+        let expected: Vec<(String, String)> = apps
+            .iter()
+            .enumerate()
+            .map(|(n, (app, ..))| {
+                let logo = match &app.meta.icon {
+                    Some(src) if !NAME_ONLY.contains(&app.id()) => small_logo(src),
+                    _ => String::new(),
+                };
+                let partly = if app.partial_rust() { " (partly Rust)" } else { "" };
+                let comma = if n + 1 < apps.len() { "," } else { "" };
+                (logo, format!("{}{partly}{comma}", esc(&app.manifest.name)))
+            })
+            .collect();
+        assert_eq!(second_line(&alternatives_index(&index), &program.id), expected);
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {
