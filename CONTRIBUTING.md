@@ -25,9 +25,7 @@ Any open-source app where Rust is the main language, or the second largest, can 
 
    That is all most apps need. Description, license, stars, releases and download files come from GitHub.
 
-2. **Open a pull request.** CI checks the repository and prints which file Rustyard installs on each platform. Read it: that is what people will get.
-
-3. **Link VirusTotal reports, if the repository is new** (see [New projects](#new-projects)). Upload each file CI printed to [VirusTotal](https://www.virustotal.com) and paste the report links (`https://www.virustotal.com/gui/file/<sha256>`) in the pull request.
+2. **Open a pull request.** CI comments on it with the file Rustyard installs on each platform and, for a [new project](#new-projects), a VirusTotal scan of those files. Read it: that is what people will get.
 
 A maintainer reviews it. Once merged, the app is on [rustyard.store](https://rustyard.store) and in the app, with a **★ Star on GitHub** button on its page.
 
@@ -50,7 +48,7 @@ GITHUB_TOKEN=... cargo run -p rustyard-core --bin rustyard-registry -- check reg
 
 A repository is **established** when it has 1,000+ stars, or 100+ stars and is at least 6 months old. Every other app is a **New project**:
 
-- Its first pull request needs VirusTotal reports. We don't list a file Microsoft Defender flags, even as a likely false positive, until it is cleared or signed.
+- CI scans its files on VirusTotal when it is submitted, so you don't have to. We don't list a file Microsoft Defender flags, even as a likely false positive, until it is cleared or signed. Later releases are not scanned.
 - Rustyard labels it New project. Before installing, it shows people its stars, age, publisher, when the release came out if that was this week, and a link to the file on VirusTotal.
 - The label goes away once the repository is established.
 
@@ -74,6 +72,8 @@ binaries = ["rg"]            # programs to put on PATH (detected when left out)
 gui = true                   # a windowed app
 kind = "application"         # or "library" / "framework": searchable, never installed
 unofficial = "Instagram"     # an unofficial client of this service
+keywords = ["slides", "pptx"]  # up to 12 words people search for that the name
+                             # and description don't contain
 
 [packages]                   # package names, for people who use a package manager
 homebrew = "ripgrep"
@@ -92,7 +92,7 @@ List a package only after finding it in that manager's own source (winget-pkgs, 
 
 ### Alternatives
 
-`alternatives_to` names programs from [`registry/incumbents.toml`](registry/incumbents.toml). Add a program there if it is missing, with the command names (and for windowed programs the app menu names) that show it is installed.
+`alternatives_to` names programs from [`registry/incumbents.toml`](registry/incumbents.toml). Add a program there if it is missing, with the command names (and for windowed programs the app menu names) that show it is installed. Give it a `maker` when the company's name isn't part of the program's (`maker = "JetBrains"` for IntelliJ IDEA), so searching for the company finds what replaces it.
 
 A plain name means a full replacement. When it replaces only part of a program, say what differs:
 
