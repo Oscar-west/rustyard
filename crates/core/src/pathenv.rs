@@ -26,8 +26,8 @@ pub fn add_bin_to_path(paths: &Paths) -> Result<String> {
 
 #[cfg(windows)]
 fn add_dir(bin: &str) -> Result<String> {
-    if let Some(updated) = with_dir(&user_path::read()?, bin)? {
-        user_path::write(&updated)?;
+    if let Some(updated) = with_dir(&user_path::read(user_path::ENVIRONMENT)?, bin)? {
+        user_path::write(user_path::ENVIRONMENT, &updated)?;
         user_path::announce();
     }
     Ok(format!(
@@ -71,14 +71,19 @@ fn add_dir(bin: &str) -> Result<String> {
     })
 }
 
+/// The same Windows PATH entry: case and a trailing `\` do not matter.
+fn same_entry(entry: &str, dir: &str) -> bool {
+    let norm = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
+    !entry.is_empty() && norm(entry) == norm(dir)
+}
+
 /// `path` with `dir` appended, or `None` when it is already there. Windows
 /// compares PATH entries without regard to case.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
+pub fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
     if dir.contains(';') {
-        bail!("the bin directory path contains a `;`, which would split it in PATH");
+        bail!("the directory path contains a `;`, which would split it in PATH");
     }
-    if path.split(';').any(|entry| entry.eq_ignore_ascii_case(dir)) {
+    if path.split(';').any(|entry| same_entry(entry, dir)) {
         return Ok(None);
     }
     let path = path.trim_end_matches(';');
@@ -89,10 +94,23 @@ fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
     }))
 }
 
-/// The per-user `Path` in `HKCU\Environment`, read and written unexpanded and
+/// `path` without `dir` and without empty entries, or `None` when `dir` is
+/// not in it. Other entries keep their order and stay unexpanded.
+pub fn without_dir(path: &str, dir: &str) -> Option<String> {
+    if !path.split(';').any(|entry| same_entry(entry, dir)) {
+        return None;
+    }
+    let kept: Vec<&str> = path
+        .split(';')
+        .filter(|entry| !entry.is_empty() && !same_entry(entry, dir))
+        .collect();
+    Some(kept.join(";"))
+}
+
+/// The per-user `Path` in `HKCU\<key>`, read and written unexpanded and
 /// kept as REG_EXPAND_SZ so entries like `%USERPROFILE%\bin` keep working.
 #[cfg(windows)]
-mod user_path {
+pub(crate) mod user_path {
     use crate::{Error, Result};
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LPARAM, WIN32_ERROR, WPARAM};
     use windows::Win32::System::Registry::{
@@ -103,6 +121,9 @@ mod user_path {
         HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     };
     use windows::core::PCWSTR;
+
+    /// The real per-user environment.
+    pub const ENVIRONMENT: &str = "Environment";
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -122,8 +143,8 @@ mod user_path {
     struct Environment(HKEY);
 
     impl Environment {
-        fn open(access: REG_SAM_FLAGS) -> Result<Environment> {
-            let name = wide("Environment");
+        fn open(name: &str, access: REG_SAM_FLAGS) -> Result<Environment> {
+            let name = wide(name);
             let mut key = HKEY::default();
             // SAFETY: `name` is NUL-terminated and outlives the call; `key`
             // is written only on success and closed by Drop.
@@ -142,8 +163,8 @@ mod user_path {
         }
     }
 
-    pub fn read() -> Result<String> {
-        let key = Environment::open(KEY_QUERY_VALUE)?;
+    pub fn read(key: &str) -> Result<String> {
+        let key = Environment::open(key, KEY_QUERY_VALUE)?;
         let name = wide("Path");
         let mut kind = REG_VALUE_TYPE::default();
         let mut bytes = 0u32;
@@ -188,8 +209,8 @@ mod user_path {
             .map_err(|_| Error::new("the user PATH holds text Rustyard cannot read, so it leaves it alone"))
     }
 
-    pub fn write(value: &str) -> Result<()> {
-        let key = Environment::open(KEY_SET_VALUE)?;
+    pub fn write(key: &str, value: &str) -> Result<()> {
+        let key = Environment::open(key, KEY_SET_VALUE)?;
         let name = wide("Path");
         let data: Vec<u8> = wide(value).iter().flat_map(|c| c.to_le_bytes()).collect();
         // SAFETY: `name` is NUL-terminated and `data` is the NUL-terminated
@@ -201,7 +222,7 @@ mod user_path {
     /// Tells Explorer, and through it terminals opened later, that the
     /// environment changed.
     pub fn announce() {
-        let area = wide("Environment");
+        let area = wide(ENVIRONMENT);
         // SAFETY: `area` is NUL-terminated and outlives the call, which
         // returns within the timeout even if a window hangs.
         unsafe {
