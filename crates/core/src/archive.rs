@@ -9,7 +9,7 @@
 //! - Total size and entry count are capped against decompression bombs.
 
 use crate::assets::Format;
-use crate::{Error, Result, bail};
+use crate::{Error, Result, bail, io_at};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
@@ -113,11 +113,11 @@ impl Budget {
 
 fn write_file(reader: &mut dyn Read, dest: &Path, mode: Option<u32>, budget: &mut Budget) -> Result<()> {
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent).map_err(io_at("create", parent))?;
     }
-    let mut out = File::create(dest)?;
+    let mut out = File::create(dest).map_err(io_at("create", dest))?;
     let limit = MAX_TOTAL - budget.total;
-    let n = io::copy(&mut reader.take(limit + 1), &mut out)?;
+    let n = io::copy(&mut reader.take(limit + 1), &mut out).map_err(io_at("write", dest))?;
     if n > limit {
         bail!("archive expands to more than {} GiB", MAX_TOTAL >> 30);
     }
