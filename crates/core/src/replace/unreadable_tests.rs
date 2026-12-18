@@ -100,3 +100,32 @@ fn good_receipts_sync_as_before() {
     assert!(text.contains("ls") && text.contains("cat"), "script: {text}");
     fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn the_note_names_the_unreadable_receipt() {
+    let (dir, paths) = paths_in("replace-names");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+    let msg = sync(&paths).unwrap().expect("sync must say receipts could not be read");
+    assert!(msg.contains("could not be read"), "message: {msg}");
+    assert!(msg.contains("other.toml"), "the note must name the file: {msg}");
+    assert!(!msg.contains("eza.toml"), "a good receipt is not unreadable: {msg}");
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn uninstall_with_an_unreadable_receipt_tells_the_user() {
+    let (dir, paths) = paths_in("uninstall-unreadable");
+    let r = receipt("eza", "ls", Mode::Redirect);
+    synced(&paths, &r);
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+
+    let removal = crate::install::uninstall(&r, &paths, false).unwrap();
+
+    let message = removal.message.unwrap_or_default();
+    assert!(
+        message.contains("could not be read") && message.contains("other.toml"),
+        "uninstall left `ls` pointing at the removed program and said nothing: {message:?}"
+    );
+    fs::remove_dir_all(dir).ok();
+}

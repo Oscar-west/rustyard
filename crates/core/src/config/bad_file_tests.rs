@@ -41,3 +41,33 @@ fn a_good_config_loads_and_makes_no_bad_file() {
     assert!(!bad_file(&paths).exists());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn an_unreadable_config_is_noted_with_where_it_was_kept() {
+    let dir = crate::archive::tests::temp_dir("config-note-bad");
+    let paths = Paths::under(dir.clone());
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&paths.config_file, "theme = 42\n").unwrap();
+
+    let (config, note) = Config::load_noting(&paths);
+    assert_eq!(config, Config::default());
+    let note = note.expect("an unreadable config must be noted");
+    assert!(note.contains("could not be read"), "note: {note}");
+    let kept = bad_file(&paths).display().to_string();
+    assert!(note.contains(&kept), "note must say where the copy is ({kept}): {note}");
+    assert_eq!(Config::load(&paths), config);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_good_or_missing_config_has_no_note() {
+    let dir = crate::archive::tests::temp_dir("config-note-good");
+    let paths = Paths::under(dir.clone());
+    assert_eq!(Config::load_noting(&paths), (Config::default(), None));
+
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    std::fs::write(&paths.config_file, "theme = \"dark\"\n").unwrap();
+    let (config, note) = Config::load_noting(&paths);
+    assert_eq!((config.theme, note), (ThemeChoice::Dark, None));
+    std::fs::remove_dir_all(dir).ok();
+}

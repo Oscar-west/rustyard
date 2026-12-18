@@ -1070,3 +1070,6 @@ mod tests {
         assert_eq!(app.load_icons().units(), 0);
     }
 }
+
+#[cfg(test)]
+mod notice_tests;

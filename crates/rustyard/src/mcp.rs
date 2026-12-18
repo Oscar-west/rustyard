@@ -1077,3 +1077,6 @@ mod tests {
         assert!(manager_refusal(Manager::Apt, "coreutils", Task::Remove).is_some());
     }
 }
+
+#[cfg(test)]
+mod notice_tests;
