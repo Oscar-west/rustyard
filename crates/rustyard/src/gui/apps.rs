@@ -21,6 +21,9 @@ fn wide<'a>(label: impl text::IntoFragment<'a>, style: ButtonStyle) -> iced::wid
 const CARD_HEIGHT: f32 = 272.0;
 const CARD_MIN: f32 = 280.0;
 const GAP: f32 = 18.0;
+/// The size and line height of the name and the "for X." line.
+const HEADING_SIZE: f32 = 21.0;
+const HEADING_LINE: f32 = 1.2;
 
 /// `s` cut to `n` characters, with an ellipsis where it was cut.
 fn clip(s: &str, n: usize) -> String {
@@ -33,6 +36,43 @@ fn clip(s: &str, n: usize) -> String {
         .trim_end()
         .to_string()
         + "…"
+}
+
+/// How wide `s` is drawn as a heading of a card, on one line.
+fn heading_width(s: &str) -> f32 {
+    use iced::advanced::text::{Alignment, Paragraph, Renderer, Text};
+    <iced::Renderer as Renderer>::Paragraph::with_text(Text {
+        content: s,
+        bounds: iced::Size::INFINITE,
+        size: HEADING_SIZE.into(),
+        line_height: HEADING_LINE.into(),
+        font: style::SEMIBOLD,
+        align_x: Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    })
+    .min_width()
+}
+
+/// `s` as a heading of a card, cut with an ellipsis where it is wider than
+/// `room`.
+fn fit_line(s: &str, room: f32) -> String {
+    let whole = heading_width(s);
+    if whole <= room {
+        return s.to_string();
+    }
+    let fits = |n: usize| heading_width(&clip(s, n)) <= room;
+    let most = s.chars().count().saturating_sub(1);
+    // Guess from the average letter, then step to the exact length.
+    let mut n = ((most as f32 * room / whole) as usize).clamp(1, most.max(1));
+    while n > 1 && !fits(n) {
+        n -= 1;
+    }
+    while n < most && fits(n + 1) {
+        n += 1;
+    }
+    clip(s, n)
 }
 
 /// How strongly a card's pixel top shows: five steps by how much of the
@@ -62,8 +102,9 @@ fn grid<'a>(cards: Vec<Element<'a, Message>>, cols: usize) -> Element<'a, Messag
     out.into()
 }
 
-/// Room kept for a [`fit_box`] and the space before it on a card's line.
-const FIT_WIDTH: f32 = 86.0;
+/// Room kept for a [`fit_box`] and the space before it on a card's line:
+/// "Partial" takes about 70, the space 8.
+const FIT_WIDTH: f32 = 80.0;
 
 /// "Direct" or "Partial" in an outlined box, as on a card of the website.
 fn fit_box<'a>(rel: Relation) -> Element<'a, Message> {
@@ -155,8 +196,8 @@ impl Rustyard {
             (names.join(", "), app.manifest.overall_relation())
         });
         let line = width - 44.0;
-        // How many characters of a heading fit in `room`.
-        let big = |room: f32| (room / 12.2) as usize;
+        // About how many characters of the name fit.
+        let big = (line / 12.2) as usize;
         let about = (3.0 * line / 8.2) as usize;
 
         let mut marks = column![].spacing(6).align_x(Alignment::End);
@@ -171,21 +212,17 @@ impl Rustyard {
         }
         let heading = |s: String, faint: bool| {
             text(s)
-                .size(21)
+                .size(HEADING_SIZE)
                 .font(style::SEMIBOLD)
-                .line_height(1.2)
+                .line_height(HEADING_LINE)
                 .wrapping(text::Wrapping::None)
                 .style(move |t: &Theme| text::Style {
                     color: Some(if faint { style::faint(t) } else { style::heading(t) }),
                 })
         };
-        let mut what = column![heading(clip(&app.manifest.name, big(line)), false)];
+        let mut what = column![heading(clip(&app.manifest.name, big), false)];
         if !old.is_empty() {
-            let room = line - FIT_WIDTH;
-            // The clip is an estimate: wide letters must not push the box out.
-            let what_for = container(heading(clip(&format!("for {old}."), big(room)), true))
-                .max_width(room)
-                .clip(true);
+            let what_for = heading(fit_line(&format!("for {old}."), line - FIT_WIDTH), true);
             what = what.push(row![what_for, fit_box(rel)].spacing(8).align_y(Alignment::Center));
         }
         let theme = self.theme();
@@ -1175,6 +1212,56 @@ mod tests {
         assert_eq!(clip("ripgrep", 7), "ripgrep");
         assert_eq!(clip("for VS Code, Vim.", 10), "for VS Co…");
         assert_eq!(clip("for a b", 6), "for a…");
+    }
+
+    /// The app's own fonts, loaded as at its start.
+    fn load_fonts() {
+        let mut fonts = iced::advanced::graphics::text::font_system().write().unwrap();
+        for font in style::FONTS {
+            fonts.load_font(font.into());
+        }
+    }
+
+    /// Checks that `s` is cut to the longest start that fits in `room`.
+    fn assert_cut_to_fit(s: &str, room: f32) {
+        let cut = fit_line(s, room);
+        let start = cut.strip_suffix('…').expect("cut with an ellipsis");
+        assert!(s.starts_with(start), "{cut}");
+        assert!(heading_width(&cut) <= room, "{cut} is wider than {room}");
+        let kept = start.chars().count();
+        let longer = (kept + 2..).map(|n| clip(s, n)).find(|c| *c != cut).unwrap();
+        assert!(heading_width(&longer) > room, "{longer} fits too");
+    }
+
+    #[test]
+    fn a_program_name_that_fits_beside_the_box_stays_whole() {
+        load_fonts();
+        let room = 315.0 - 44.0 - FIT_WIDTH;
+        assert_eq!(fit_line("for Elasticsearch.", room), "for Elasticsearch.");
+    }
+
+    #[test]
+    fn a_line_of_wide_letters_is_cut_to_its_room() {
+        load_fonts();
+        for room in [156.0, 191.0, 216.0] {
+            assert_cut_to_fit("for Midnight Commander, WWWW MMMM.", room);
+            assert_cut_to_fit("for WWWWWWWWWWWWWWWWWWWWWWWW.", room);
+        }
+    }
+
+    #[test]
+    fn a_name_with_letters_outside_ascii_is_cut_between_letters() {
+        load_fonts();
+        assert_cut_to_fit("for Überschriftenprüfgerät, Ærlig Østers.", 191.0);
+    }
+
+    #[test]
+    fn a_line_with_almost_no_room_is_only_an_ellipsis() {
+        load_fonts();
+        for room in [-5.0, 0.0, 1.0] {
+            assert_eq!(fit_line("for Vim.", room), "…");
+        }
+        assert_eq!(fit_line("", 0.0), "");
     }
 
     #[test]
