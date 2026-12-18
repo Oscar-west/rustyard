@@ -2388,38 +2388,12 @@ mod tests {
         let script = std::str::from_utf8(script).unwrap();
         assert!(INSTALL_LINE.contains(&format!("{SITE}/{name}")));
         // Run through `irm | iex`: `exit` would close the user's window.
-        assert!(script.contains(INSTALL_LINE) && script.contains("--silent"));
+        assert!(script.contains(INSTALL_LINE) && script.contains("self install"));
         assert!(!script.lines().any(|l| l.trim_start().starts_with("exit")));
         let get = get_page(&index);
         assert!(get.contains(&format!("<code>{}</code>", esc(INSTALL_LINE))), "{get}");
         assert!(!get.contains("inside it. If Windows"), "the zip is not the main way");
         assert!(get.contains("More info") && get.contains("Run anyway"), "{get}");
-    }
-
-    #[test]
-    fn the_install_script_leaves_the_installing_to_the_setup() {
-        let (_, script) = STATIC_FILES.iter().find(|(n, _)| *n == "install.ps1").unwrap();
-        let script = std::str::from_utf8(script).unwrap().to_lowercase();
-        let code: Vec<&str> = script.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
-        for banned in [
-            "invoke-restmethod",
-            "irm ",
-            "expand-archive",
-            "get-filehash",
-            "api.github.com",
-        ] {
-            assert!(
-                !code.iter().any(|l| l.contains(banned)),
-                "install.ps1 code still uses {banned:?}"
-            );
-        }
-        for needed in [
-            "releases/latest/download/rustyard-",
-            "-pc-windows-msvc-setup.exe",
-            "--silent",
-        ] {
-            assert!(script.contains(needed), "install.ps1 lacks {needed:?}");
-        }
     }
 
     #[test]
