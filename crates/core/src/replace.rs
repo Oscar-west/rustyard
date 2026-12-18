@@ -357,8 +357,9 @@ fn write_profile(file: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Write a profile without a moment where it is empty: a temp file beside
-/// the real one replaces it, or, when no temp file can be made, a backup is
-/// kept before writing in place.
+/// the real one replaces it, or, when that cannot be done (no temp file, a
+/// hard-linked profile, a refused replace), a backup is kept before writing
+/// in place.
 fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
     let named = |e: Error| Error::new(format!("could not write {}: {e}", file.display()));
     let real = match fs::canonicalize(file) {
@@ -373,6 +374,12 @@ fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io:
     // an in-place write never did.
     if let Err(e) = fs::OpenOptions::new().write(true).open(&real) {
         return Err(named(e.into()));
+    }
+    // Dotfiles on Windows are often hard links (symlinks need admin there).
+    // A replace would cut this name off from the others, so write in place.
+    if link_count(&real) > 1 {
+        backup_once(file, &real);
+        return write_in_place(&real, write).map_err(named);
     }
     let meta = fs::metadata(&real).map_err(|e| named(e.into()))?;
     let name = real.file_name().unwrap_or_default().to_string_lossy();
@@ -389,19 +396,12 @@ fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io:
     let mut f = match opts.open(&tmp) {
         Ok(f) => f,
         Err(_) => {
-            // Read-only folder, or something in the way. The backup holds the
-            // user's own text, so one already there is never replaced. When
-            // the folder refuses the backup too, writing in place is nothing
-            // worse than before temp files were used.
-            let mut bak = file.as_os_str().to_owned();
-            bak.push(".rustyard-bak");
-            if fs::symlink_metadata(&bak).is_err() {
-                let _ = fs::copy(&real, &bak);
-            }
+            // Read-only folder, or something in the way.
+            backup_once(file, &real);
             return write_in_place(&real, write).map_err(named);
         }
     };
-    let r = (|| -> Result<()> {
+    let written = (|| -> Result<()> {
         write(&mut f)?;
         f.sync_all()?;
         drop(f);
@@ -414,12 +414,71 @@ fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io:
             // can write is usually ours already.
             let _ = std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()));
         }
-        replace_file(&real, &tmp)
+        Ok(())
     })();
-    if r.is_err() {
+    if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
+        return Err(named(e));
     }
-    r.map_err(named)
+    if replace_file(&real, &tmp).is_err() {
+        // A profile the user may write but not delete, for one. The new text
+        // is in the temp file already, so copy it over the profile instead.
+        backup_once(file, &real);
+        let copied = copy_in_place(&real, &tmp);
+        let _ = fs::remove_file(&tmp);
+        return copied.map_err(named);
+    }
+    Ok(())
+}
+
+/// Keep a copy of the profile before it is written in place. The backup
+/// holds the user's own text, so one already there is never replaced. Best
+/// effort: when the folder refuses it, writing in place is nothing worse
+/// than before temp files were used.
+fn backup_once(file: &Path, real: &Path) {
+    let mut bak = file.as_os_str().to_owned();
+    bak.push(".rustyard-bak");
+    if fs::symlink_metadata(&bak).is_err() {
+        let _ = fs::copy(real, &bak);
+    }
+}
+
+fn copy_in_place(real: &Path, tmp: &Path) -> Result<()> {
+    let mut from = fs::File::open(tmp)?;
+    let mut to = fs::OpenOptions::new().write(true).truncate(true).open(real)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.sync_all()?;
+    Ok(())
+}
+
+/// How many names the file has; 1 when that cannot be read.
+#[cfg(unix)]
+fn link_count(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).map_or(1, |m| m.nlink())
+}
+
+/// How many names the file has; 1 when that cannot be read.
+#[cfg(windows)]
+fn link_count(path: &Path) -> u64 {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let Ok(f) = fs::File::open(path) else { return 1 };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle belongs to `f`, which stays open for the call;
+    // `info` is a valid, writable struct.
+    let read = unsafe { GetFileInformationByHandle(HANDLE(f.as_raw_handle()), &mut info) };
+    if read.is_ok() {
+        u64::from(info.nNumberOfLinks)
+    } else {
+        1
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn link_count(_: &Path) -> u64 {
+    1
 }
 
 fn write_in_place(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
