@@ -166,3 +166,59 @@ fn behind_is_whether_the_script_differs_from_the_receipts() {
     assert!(!behind(&paths), "synced again");
     fs::remove_dir_all(dir).ok();
 }
+
+/// Puts a file where the receipts folder was, so it exists but cannot be
+/// listed on any platform.
+fn make_unlistable(paths: &Paths) {
+    fs::remove_dir_all(&paths.receipts).unwrap();
+    fs::write(&paths.receipts, b"not a folder").unwrap();
+    let kind = fs::read_dir(&paths.receipts).unwrap_err().kind();
+    assert_eq!(kind, std::io::ErrorKind::NotADirectory);
+}
+
+#[test]
+fn a_receipts_folder_that_cannot_be_listed_is_unreadable() {
+    let (dir, paths) = paths_in("unlistable-unreadable");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    make_unlistable(&paths);
+    assert!(
+        !receipts::unreadable(&paths).is_empty(),
+        "a folder that cannot be listed looks like no receipts"
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_receipts_folder_that_cannot_be_listed_keeps_every_takeover() {
+    let (dir, paths) = paths_in("unlistable-sync");
+    let before = synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    make_unlistable(&paths);
+    let msg = sync(&paths);
+    let script = native(&paths);
+    assert!(script.exists(), "sync removed {}", script.display());
+    assert!(fs::read(script).unwrap() == before, "sync rewrote the script");
+    let msg = msg.unwrap().expect("sync must say receipts could not be read");
+    assert!(msg.contains("could not be read"), "message: {msg}");
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_receipts_folder_that_cannot_be_listed_is_not_behind() {
+    let (dir, paths) = paths_in("unlistable-behind");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    make_unlistable(&paths);
+    assert!(
+        !behind(&paths),
+        "sync would change nothing while the folder cannot be listed"
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_missing_receipts_folder_has_no_unreadable_receipts() {
+    let (dir, paths) = paths_in("missing-receipts");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    fs::remove_dir_all(&paths.receipts).unwrap();
+    assert!(receipts::unreadable(&paths).is_empty());
+    fs::remove_dir_all(dir).ok();
+}
