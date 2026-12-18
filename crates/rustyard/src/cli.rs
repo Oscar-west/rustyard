@@ -12,6 +12,11 @@ use std::io::{IsTerminal, Write};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "https://github.com/rustyardorg/rustyard";
+const EDITION: self_update::Edition = if cfg!(feature = "gui") {
+    self_update::Edition::App
+} else {
+    self_update::Edition::Cli
+};
 
 #[derive(Parser)]
 #[command(name = "rustyard", version, about = "There's a Rust alternative for that.")]
@@ -330,7 +335,15 @@ fn update_self(ctx: &Ctx, yes: bool) -> Result<()> {
     let Some(exe) = self_update::this_program() else {
         bail!("cannot find where Rustyard is installed");
     };
-    self_update::update(release, ctx.host.platform, &exe, &ctx.paths, true, &mut progress)?;
+    self_update::update(
+        release,
+        EDITION,
+        ctx.host.platform,
+        &exe,
+        &ctx.paths,
+        true,
+        &mut progress,
+    )?;
     println!("Rustyard updated to {new}.");
     Ok(())
 }
@@ -500,6 +513,9 @@ pub fn run(cmd: Command) -> Result<()> {
             );
             let p: Vec<_> = a.meta.platforms.iter().map(|o| o.label()).collect();
             println!("  Platforms:  {}", if p.is_empty() { "–".into() } else { p.join(", ") });
+            if let Some(tested) = a.tested_summary() {
+                println!("  Tested:     {tested}");
+            }
             for alt in &a.manifest.alternatives_to {
                 println!(
                     "  Replaces:   {} ({}){}",
