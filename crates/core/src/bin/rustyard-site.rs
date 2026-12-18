@@ -12,7 +12,7 @@ use rustyard_core::credits::{self, PEOPLE, Person};
 use rustyard_core::manifest::{Kind, Relation, Source};
 use rustyard_core::platform::{Arch, Os, Platform};
 use rustyard_core::registry::{App, FEATURED, Incumbent, Index};
-use rustyard_core::version;
+use rustyard_core::{self_update, version};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1827,17 +1827,7 @@ fn get_page(index: &Index) -> String {
         // One Mac app fits both kinds.
         .filter(|p| p.os != Os::Macos || p.arch == Arch::Aarch64)
         .map(|p| {
-            let part = match (p.os, p.arch) {
-                (Os::Macos, _) => "macos-universal",
-                (Os::Windows, Arch::Aarch64) => "aarch64-pc-windows",
-                (Os::Windows, _) => "x86_64-pc-windows",
-                (Os::Linux, Arch::Aarch64) => "aarch64-unknown-linux",
-                (Os::Linux, _) => "x86_64-unknown-linux",
-            };
-            let url = assets
-                .iter()
-                .find(|a| a.name.contains(part) && !a.name.ends_with(".sha256") && a.url.starts_with(REPO))
-                .map_or(releases.clone(), |a| a.url.clone());
+            let url = self_update::own_download(assets, p).map_or(releases.clone(), |a| a.url.clone());
             (p, url)
         })
         .collect();

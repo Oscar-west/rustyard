@@ -93,7 +93,10 @@ fn setup_named_copy_with_version_installs_nothing() {
     clean_up(&home, &dir);
 
     assert!(ok, "{text}");
-    assert!(text.chars().any(|c| c.is_ascii_digit()) && text.contains('.'), "no version: {text}");
+    assert!(
+        text.chars().any(|c| c.is_ascii_digit()) && text.contains('.'),
+        "no version: {text}"
+    );
     assert!(!was_installed, "--version installed rustyard: {text}");
 }
 

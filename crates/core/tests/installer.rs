@@ -55,7 +55,10 @@ fn full_release() -> Vec<Asset> {
 
 /// The same release before setup.exe was published.
 fn zip_only_release() -> Vec<Asset> {
-    full_release().into_iter().filter(|a| !a.name.contains("setup")).collect()
+    full_release()
+        .into_iter()
+        .filter(|a| !a.name.contains("setup"))
+        .collect()
 }
 
 fn name(a: Option<&Asset>) -> Option<&str> {
@@ -75,7 +78,11 @@ fn setup_names_are_setup_programs() {
     ] {
         assert!(is_setup_program(Path::new(n)), "{n} should be a setup program");
         let in_dir = std::env::temp_dir().join("Downloads").join(n);
-        assert!(is_setup_program(&in_dir), "{} should be a setup program", in_dir.display());
+        assert!(
+            is_setup_program(&in_dir),
+            "{} should be a setup program",
+            in_dir.display()
+        );
     }
 }
 
@@ -131,9 +138,15 @@ fn windows_download_falls_back_to_the_zip_without_a_setup_exe() {
 #[test]
 fn windows_download_never_takes_the_other_arch() {
     // Only the x86_64 assets are published.
-    let assets: Vec<Asset> = full_release().into_iter().filter(|a| !a.name.contains("aarch64")).collect();
+    let assets: Vec<Asset> = full_release()
+        .into_iter()
+        .filter(|a| !a.name.contains("aarch64"))
+        .collect();
     assert_eq!(own_download(&assets, win(Arch::Aarch64)), None);
-    let assets: Vec<Asset> = full_release().into_iter().filter(|a| !a.name.contains("x86_64")).collect();
+    let assets: Vec<Asset> = full_release()
+        .into_iter()
+        .filter(|a| !a.name.contains("x86_64"))
+        .collect();
     assert_eq!(own_download(&assets, win(Arch::X86_64)), None);
 }
 
@@ -161,11 +174,23 @@ fn macos_download_is_the_universal_asset() {
 fn linux_download_is_that_arch_and_not_a_checksum() {
     let assets = full_release();
     assert_eq!(
-        name(own_download(&assets, Platform { os: Os::Linux, arch: Arch::X86_64 })),
+        name(own_download(
+            &assets,
+            Platform {
+                os: Os::Linux,
+                arch: Arch::X86_64
+            }
+        )),
         Some("rustyard-v0.21.0-x86_64-unknown-linux-musl.tar.gz")
     );
     assert_eq!(
-        name(own_download(&assets, Platform { os: Os::Linux, arch: Arch::Aarch64 })),
+        name(own_download(
+            &assets,
+            Platform {
+                os: Os::Linux,
+                arch: Arch::Aarch64
+            }
+        )),
         Some("rustyard-v0.21.0-aarch64-unknown-linux-musl.tar.gz")
     );
 }
@@ -176,8 +201,14 @@ fn download_only_from_rustyards_own_repository() {
     for p in [
         win(Arch::X86_64),
         win(Arch::Aarch64),
-        Platform { os: Os::Macos, arch: Arch::Aarch64 },
-        Platform { os: Os::Linux, arch: Arch::X86_64 },
+        Platform {
+            os: Os::Macos,
+            arch: Arch::Aarch64,
+        },
+        Platform {
+            os: Os::Linux,
+            arch: Arch::X86_64,
+        },
     ] {
         assert_eq!(own_download(&assets, p), None, "{p:?}");
         assert_eq!(own_portable_download(&assets, p), None, "{p:?}");
@@ -195,8 +226,14 @@ fn download_only_from_rustyards_own_repository() {
 fn download_is_none_for_an_empty_release() {
     for p in [
         win(Arch::X86_64),
-        Platform { os: Os::Macos, arch: Arch::X86_64 },
-        Platform { os: Os::Linux, arch: Arch::Aarch64 },
+        Platform {
+            os: Os::Macos,
+            arch: Arch::X86_64,
+        },
+        Platform {
+            os: Os::Linux,
+            arch: Arch::Aarch64,
+        },
     ] {
         assert_eq!(own_download(&[], p), None);
         assert_eq!(own_portable_download(&[], p), None);
@@ -223,7 +260,11 @@ fn portable_download_is_only_for_windows() {
     let assets = full_release();
     for os in [Os::Macos, Os::Linux] {
         for arch in [Arch::X86_64, Arch::Aarch64] {
-            assert_eq!(own_portable_download(&assets, Platform { os, arch }), None, "{os:?} {arch:?}");
+            assert_eq!(
+                own_portable_download(&assets, Platform { os, arch }),
+                None,
+                "{os:?} {arch:?}"
+            );
         }
     }
 }
