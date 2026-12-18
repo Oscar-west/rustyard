@@ -24,6 +24,11 @@ pub struct Config {
     /// (Homebrew, WinGet, Scoop, Flatpak, Cargo, ...) when no direct
     /// download fits. Rustyard never installs a package manager itself.
     pub use_package_managers: bool,
+    /// Install with a system package manager the app lists for this
+    /// machine, even when a direct download fits. Needs
+    /// `use_package_managers`; updates ignore it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prefer_package_managers: bool,
     /// Applications (by id) updated without asking, when the update is a
     /// verified portable download that needs no administrator rights.
     /// Off for every application unless the user turns it on.
@@ -40,6 +45,7 @@ impl Default for Config {
             theme: ThemeChoice::System,
             registry_url: registry::DEFAULT_URL.to_string(),
             use_package_managers: true,
+            prefer_package_managers: false,
             auto_update: BTreeSet::new(),
             start_menu_answered: false,
         }

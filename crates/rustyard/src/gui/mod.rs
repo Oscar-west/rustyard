@@ -156,6 +156,7 @@ enum Message {
     Pick(String, bool),
     SetTheme(ThemeChoice),
     UsePackageManagers(bool),
+    PreferPackageManagers(bool),
     /// Put Rustyard in the Start menu, or take it out.
     StartMenu(bool),
     /// “Not now” to the offer on Discover.

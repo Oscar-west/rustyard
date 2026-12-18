@@ -219,6 +219,36 @@ pub(super) fn package_plan(app: &App, host: &Host, version: &str) -> Option<Plan
     None
 }
 
+/// A system package manager on this machine that the app lists explicitly.
+/// Cargo is not one: it builds from source.
+fn system_package_plan(app: &App, host: &Host) -> Option<Plan> {
+    Manager::preference(host.platform.os)
+        .iter()
+        .filter(|m| !matches!(m, Manager::Cargo | Manager::CargoBinstall))
+        .filter(|m| host.managers.contains(m))
+        .find_map(|&m| {
+            let package = app.manifest.packages.get(m.key())?.clone();
+            let version = app.meta.latest_version.clone().unwrap_or_default();
+            Some(finish(
+                app,
+                version,
+                Action::Package { manager: m, package },
+                Verification::PackageManager,
+                Vec::new(),
+            ))
+        })
+}
+
+/// Plan an update: like [`plan`], but an update keeps the download the app
+/// was installed with, so the package-manager preference is ignored.
+pub fn update_plan(app: &App, host: &Host, config: &Config) -> Result<Plan> {
+    let config = Config {
+        prefer_package_managers: false,
+        ..config.clone()
+    };
+    plan(app, host, &config)
+}
+
 /// Decide how to install `app` on this machine. May make one GitHub API
 /// call if the index lacks release data; makes no changes.
 pub fn plan(app: &App, host: &Host, config: &Config) -> Result<Plan> {
@@ -232,6 +262,13 @@ pub fn plan(app: &App, host: &Host, config: &Config) -> Result<Plan> {
     }
     let os = host.platform.os;
     let mut notes = Vec::new();
+
+    if config.use_package_managers
+        && config.prefer_package_managers
+        && let Some(p) = system_package_plan(app, host)
+    {
+        return Ok(p);
+    }
 
     if let Some(ov) = app.manifest.install.get(&os) {
         match ov.source().map_err(Error::new)? {

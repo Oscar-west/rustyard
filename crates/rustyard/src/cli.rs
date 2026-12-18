@@ -1,6 +1,6 @@
 //! The optional command-line interface. Same engine as the GUI.
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use rustyard_core::config::Config;
 use rustyard_core::install::{self, Host, Progress};
 use rustyard_core::manifest::Relation;
@@ -66,6 +66,8 @@ pub enum Command {
         #[arg(long)]
         off: bool,
     },
+    /// Choose when package managers on this computer are used, or show it.
+    PackageManagers { mode: Option<PmMode> },
     /// Remove an application Rustyard installed.
     Uninstall {
         app: String,
@@ -86,6 +88,34 @@ pub enum Command {
     },
     /// Open the graphical interface (the default with no command).
     Gui,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PmMode {
+    /// Never use package managers.
+    Off,
+    /// Only when no direct download fits (the default).
+    Fallback,
+    /// Prefer a system package manager the app lists.
+    First,
+}
+
+impl PmMode {
+    fn of(config: &Config) -> PmMode {
+        match (config.use_package_managers, config.prefer_package_managers) {
+            (false, _) => PmMode::Off,
+            (true, false) => PmMode::Fallback,
+            (true, true) => PmMode::First,
+        }
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            PmMode::Off => "off: package managers are never used",
+            PmMode::Fallback => "fallback: package managers are used only when no direct download fits",
+            PmMode::First => "first: a system package manager the app lists is preferred over a direct download",
+        }
+    }
 }
 
 struct Ctx {
@@ -230,9 +260,14 @@ fn update_self(ctx: &Ctx, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn install_one(ctx: &Ctx, id: &str, yes: bool, verb: &str) -> Result<bool> {
+fn install_one(ctx: &Ctx, id: &str, yes: bool, update: bool) -> Result<bool> {
     let app = ctx.app(id)?;
-    let plan = install::plan(app, &ctx.host, &ctx.config)?;
+    let plan = if update {
+        install::update_plan(app, &ctx.host, &ctx.config)?
+    } else {
+        install::plan(app, &ctx.host, &ctx.config)?
+    };
+    let verb = if update { "Update" } else { "Install" };
     println!("{} {}", app.manifest.name, version::display(&plan.version));
     println!("  {}", plan.summary());
     println!("  {}", plan.verification.label());
@@ -253,7 +288,7 @@ fn install_one(ctx: &Ctx, id: &str, yes: bool, verb: &str) -> Result<bool> {
         "{} {} {}.",
         r.name,
         version::display(&r.version),
-        if verb == "Update" { "updated" } else { "installed" }
+        if update { "updated" } else { "installed" }
     );
     println!("  {}", r.verification.label());
     if !r.verification.is_verified() {
@@ -361,7 +396,7 @@ pub fn run(cmd: Command) -> Result<()> {
                 );
                 return Ok(());
             }
-            install_one(&ctx, &id, yes, "Install")?;
+            install_one(&ctx, &id, yes, false)?;
         }
         Command::Replace { app, retire, yes } => {
             ctx.sync(true);
@@ -383,7 +418,7 @@ pub fn run(cmd: Command) -> Result<()> {
                 );
             }
             let old = names.join(", ");
-            if receipts::load(&ctx.paths, app.id()).is_none() && !install_one(&ctx, app.id(), yes, "Install")? {
+            if receipts::load(&ctx.paths, app.id()).is_none() && !install_one(&ctx, app.id(), yes, false)? {
                 return Ok(());
             }
             for (f, rel, note) in &matches {
@@ -448,6 +483,25 @@ pub fn run(cmd: Command) -> Result<()> {
                 }
             );
         }
+        Command::PackageManagers { mode: None } => {
+            println!("Package managers: {}.", PmMode::of(&ctx.config).describe());
+            let found: Vec<_> = ctx.host.managers.iter().map(|m| m.label()).collect();
+            if found.is_empty() {
+                println!("None found on this computer.");
+            } else {
+                println!("Found on this computer: {}.", found.join(", "));
+            }
+        }
+        Command::PackageManagers { mode: Some(mode) } => {
+            let mut config = ctx.config.clone();
+            (config.use_package_managers, config.prefer_package_managers) = match mode {
+                PmMode::Off => (false, false),
+                PmMode::Fallback => (true, false),
+                PmMode::First => (true, true),
+            };
+            config.save(&ctx.paths)?;
+            println!("Package managers: {}.", mode.describe());
+        }
         Command::Update { auto: true, .. } => {
             ctx.sync(true);
             let installed = receipts::load_all(&ctx.paths);
@@ -456,7 +510,7 @@ pub fn run(cmd: Command) -> Result<()> {
                     continue;
                 }
                 let Some(app) = ctx.index.app(&u.id) else { continue };
-                match install::plan(app, &ctx.host, &ctx.config) {
+                match install::update_plan(app, &ctx.host, &ctx.config) {
                     Ok(plan) if install::unattended(&plan) => {
                         match install::execute(&plan, app, &ctx.host, &ctx.paths, false, &mut |_| {}) {
                             Ok(r) => println!("{} updated to {}.", r.name, version::display(&r.version)),
@@ -516,7 +570,7 @@ pub fn run(cmd: Command) -> Result<()> {
                 println!("Nothing to update.");
             }
             for u in selected {
-                if let Err(e) = install_one(&ctx, &u.id, yes, "Update") {
+                if let Err(e) = install_one(&ctx, &u.id, yes, true) {
                     eprintln!("{}: {e}", u.name);
                 }
             }

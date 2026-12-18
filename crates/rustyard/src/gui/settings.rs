@@ -88,6 +88,25 @@ impl Rustyard {
                         .into(),
                 ),
             ),
+            setting(
+                "Prefer package managers".into(),
+                vec![
+                    muted(
+                        "Install with a package manager listed for the app instead of a direct download. \
+                         Updates and removal stay with whatever installed each app.",
+                    )
+                    .size(12),
+                ],
+                Some(
+                    checkbox(self.config.prefer_package_managers)
+                        .on_toggle_maybe(
+                            self.config
+                                .use_package_managers
+                                .then_some(Message::PreferPackageManagers as fn(bool) -> Message),
+                        )
+                        .into(),
+                ),
+            ),
             setting("Install location".into(), path_notes, Some(path_control)),
         ];
         installation.extend(start_menu);

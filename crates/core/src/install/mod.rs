@@ -25,7 +25,7 @@ use launch::open_installer;
 pub(crate) use place::make_executable;
 use place::*;
 pub(crate) use plan::download_action;
-pub use plan::{Action, Check, Host, Plan, plan};
+pub use plan::{Action, Check, Host, Plan, plan, update_plan};
 
 use crate::archive::{self, Extracted};
 use crate::assets::{self, Asset, Filter, Format, Resolution};

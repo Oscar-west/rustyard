@@ -72,7 +72,7 @@ impl Rustyard {
         work(
             move || {
                 apps.iter()
-                    .map(|a| install::plan(a, &host, &config).map_err(|e| format!("{}: {e}", a.manifest.name)))
+                    .map(|a| install::update_plan(a, &host, &config).map_err(|e| format!("{}: {e}", a.manifest.name)))
                     .collect()
             },
             Message::AutoPlans,
@@ -225,7 +225,14 @@ impl Rustyard {
                     move || {
                         let plans = apps
                             .iter()
-                            .map(|a| install::plan(a, &host, &config).map_err(|e| format!("{}: {e}", a.manifest.name)))
+                            .map(|a| {
+                                if intent == Intent::Update {
+                                    install::update_plan(a, &host, &config)
+                                } else {
+                                    install::plan(a, &host, &config)
+                                }
+                                .map_err(|e| format!("{}: {e}", a.manifest.name))
+                            })
                             .collect();
                         let blocked = (intent == Intent::Replace).then(replace::blocked).flatten();
                         (plans, blocked)
@@ -499,6 +506,11 @@ impl Rustyard {
             }
             Message::UsePackageManagers(on) => {
                 self.config.use_package_managers = on;
+                self.plans.clear();
+                let _ = self.config.save(&self.paths);
+            }
+            Message::PreferPackageManagers(on) => {
+                self.config.prefer_package_managers = on;
                 self.plans.clear();
                 let _ = self.config.save(&self.paths);
             }
