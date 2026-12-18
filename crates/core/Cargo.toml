@@ -52,6 +52,7 @@ libc = "0.2"
 windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Environment",
     "Win32_System_Registry",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

@@ -81,10 +81,16 @@ fn same_entry(entry: &str, dir: &str) -> bool {
 /// compares PATH entries without regard to case. Everything else stays as it
 /// was, a trailing `;` included.
 pub fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
+    with_dir_expanded(path, dir, &|e| e.to_owned())
+}
+
+/// [`with_dir`], where an entry counts as `dir` once `expand` has filled in
+/// its `%NAME%` variables.
+pub fn with_dir_expanded(path: &str, dir: &str, expand: &dyn Fn(&str) -> String) -> Result<Option<String>> {
     if dir.contains(';') {
         bail!("the directory path contains a `;`, which would split it in PATH");
     }
-    if path.split(';').any(|entry| same_entry(entry, dir)) {
+    if path.split(';').any(|entry| same_entry(&expand(entry), dir)) {
         return Ok(None);
     }
     Ok(Some(if path.is_empty() {
@@ -100,10 +106,16 @@ pub fn with_dir(path: &str, dir: &str) -> Result<Option<String>> {
 /// with the `;` after it, or as the last entry with the `;` before it.
 /// Nothing else changes, empty entries and unexpanded variables included.
 pub fn without_dir(path: &str, dir: &str) -> Option<String> {
-    if !path.split(';').any(|entry| same_entry(entry, dir)) {
+    without_dir_expanded(path, dir, &|e| e.to_owned())
+}
+
+/// [`without_dir`], matching entries after `expand` as in [`with_dir_expanded`].
+pub fn without_dir_expanded(path: &str, dir: &str, expand: &dyn Fn(&str) -> String) -> Option<String> {
+    let matches = |entry: &str| same_entry(&expand(entry), dir);
+    if !path.split(';').any(matches) {
         return None;
     }
-    let kept: Vec<&str> = path.split(';').filter(|entry| !same_entry(entry, dir)).collect();
+    let kept: Vec<&str> = path.split(';').filter(|entry| !matches(entry)).collect();
     Some(kept.join(";"))
 }
 

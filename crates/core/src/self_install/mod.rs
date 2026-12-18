@@ -13,7 +13,7 @@ use crate::{Error, Result, self_update};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use crate::pathenv::{with_dir, without_dir};
+pub use crate::pathenv::{with_dir, with_dir_expanded, without_dir, without_dir_expanded};
 
 /// The entry in Installed apps, under `HKEY_CURRENT_USER`.
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rustyard";
@@ -85,6 +85,10 @@ pub trait System {
     /// The per-user PATH, unexpanded.
     fn user_path(&self) -> Result<String>;
     fn set_user_path(&mut self, value: &str) -> Result<()>;
+    /// A PATH entry with its `%NAME%` variables filled in. By default unchanged.
+    fn expand(&self, entry: &str) -> String {
+        entry.to_owned()
+    }
     /// Why this system is left alone, said in place of the steps it skips.
     fn left_alone(&self) -> Option<&'static str> {
         None
@@ -155,7 +159,7 @@ pub fn install_with(paths: &Paths, version: &str, from: &Path, sys: &mut dyn Sys
     } else {
         set_entry(paths, version, sys)?;
         steps.push("Listed Rustyard in Installed apps, where it can be uninstalled.".to_owned());
-        match with_dir(&sys.user_path()?, &home_text)? {
+        match with_dir_expanded(&sys.user_path()?, &home_text, &|e| sys.expand(e))? {
             Some(path) => {
                 sys.set_user_path(&path)?;
                 // Kept across reinstalls: the entry stays Rustyard's.
@@ -243,7 +247,7 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
             steps.push("Removed Rustyard from Installed apps.".to_owned());
         }
         let marker = path_marker(paths);
-        if let Some(path) = without_dir(&sys.user_path()?, &home_text) {
+        if let Some(path) = without_dir_expanded(&sys.user_path()?, &home_text, &|e| sys.expand(e)) {
             if marker.exists() {
                 sys.set_user_path(&path)?;
                 steps.push(format!("Removed {home_text} from your user PATH."));
@@ -415,6 +419,29 @@ impl System for Registry {
             user_path::announce();
         }
         Ok(())
+    }
+
+    /// Windows' own expansion; on failure the entry as written.
+    fn expand(&self, entry: &str) -> String {
+        use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+        use windows::core::PCWSTR;
+        let src: Vec<u16> = entry.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `src` is NUL-terminated; a size query with no buffer.
+        let needed = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), None) };
+        if needed == 0 {
+            return entry.to_owned();
+        }
+        let mut buf = vec![0u16; needed as usize];
+        // SAFETY: `buf` holds the `needed` characters Windows asked for.
+        let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), Some(&mut buf)) };
+        if written == 0 || written > needed {
+            return entry.to_owned();
+        }
+        buf.truncate(written as usize);
+        while buf.last() == Some(&0) {
+            buf.pop();
+        }
+        String::from_utf16(&buf).unwrap_or_else(|_| entry.to_owned())
     }
 }
 
