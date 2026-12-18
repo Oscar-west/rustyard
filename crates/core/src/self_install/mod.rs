@@ -136,6 +136,8 @@ pub fn install_with(paths: &Paths, version: &str, from: &Path, sys: &mut dyn Sys
     let home_text = home.to_string_lossy().into_owned();
     let exe = installed_exe(paths);
     let mut steps = Vec::new();
+    // Best effort: a copy an earlier uninstall could not delete goes now.
+    clean_parked(&std::env::temp_dir());
     fs::create_dir_all(home)?;
 
     if same_file(from, &exe) {
@@ -237,6 +239,8 @@ pub fn uninstall_with(paths: &Paths, sys: &mut dyn System) -> Result<Vec<String>
     let exe = installed_exe(paths);
     let was_installed = exe.exists();
     let mut steps = Vec::new();
+    // Best effort: a copy an earlier uninstall could not delete goes now.
+    clean_parked(&std::env::temp_dir());
 
     #[cfg(windows)]
     if remove_own_shortcut(paths)? {
@@ -318,33 +322,79 @@ fn delete_exe(exe: &Path) -> Result<String> {
 }
 
 /// Windows cannot delete a running program, but can move it. It goes to
-/// Temp, and a hidden `cmd` deletes it once this program has closed.
+/// Temp, and a hidden `cmd` deletes it once every Rustyard using it has closed.
 #[cfg(windows)]
 fn delete_running(exe: &Path) -> Result<String> {
-    use std::os::windows::process::CommandExt;
-    let parked = std::env::temp_dir().join(format!("rustyard-uninstalled-{}.exe", std::process::id()));
+    let parked = std::env::temp_dir().join(format!("{PARKED_PREFIX}{}.exe", std::process::id()));
     let _ = fs::remove_file(&parked);
     fs::rename(exe, &parked)
         .map_err(|e| Error::new(format!("Rustyard cannot move {} out of the way: {e}", exe.display())))?;
-    let parked_text = parked.to_string_lossy();
-    // cmd would read a `"` or `%` in the path as its own syntax.
-    if parked_text.contains(['"', '%']) {
-        return Ok(format!(
-            "Moved the running Rustyard to {parked_text}, where Windows clears temporary files."
-        ));
+    // About an hour of tries, two seconds apart: a GUI may still run this copy.
+    Ok(match delete_later(&parked, 1800, 2) {
+        Ok(_) => format!(
+            "Deleted {}. The copy that is running goes once every Rustyard window is closed.",
+            exe.display()
+        ),
+        Err(_) => format!(
+            "Moved the running Rustyard to {}, where Windows clears temporary files.",
+            parked.display()
+        ),
+    })
+}
+
+/// Name start of a running copy that uninstall moved to Temp.
+const PARKED_PREFIX: &str = "rustyard-uninstalled-";
+
+/// A `cmd /d /c` line that tries `tries` times, `wait_secs` apart, to delete
+/// `file`, and stops once it is gone. None when the path holds `"` or `%`,
+/// which cmd would read as its own syntax.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn delete_later_command(file: &Path, tries: u32, wait_secs: u32) -> Option<String> {
+    let p = file.to_string_lossy();
+    if p.contains(['"', '%']) {
+        return None;
     }
-    let deleted = std::process::Command::new("cmd")
+    let pings = wait_secs.saturating_add(1);
+    // `%i`, not `%%i`: this is a command line, not a batch file.
+    Some(format!(
+        "for /l %i in (1,1,{tries}) do @(if exist \"{p}\" (del /f /q \"{p}\" >nul 2>&1 & ping -n {pings} 127.0.0.1 >nul) else exit /b 0)"
+    ))
+}
+
+/// Starts a hidden `cmd` that runs [`delete_later_command`].
+#[cfg(windows)]
+pub(crate) fn delete_later(file: &Path, tries: u32, wait_secs: u32) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    let command = delete_later_command(file, tries, wait_secs).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "cmd cannot quote a path holding \" or %",
+        )
+    })?;
+    std::process::Command::new("cmd")
         .args(["/d", "/c"])
-        .raw_arg(format!("ping -n 3 127.0.0.1 >nul & del /f /q \"{parked_text}\""))
+        .raw_arg(command)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .creation_flags(crate::platform::CREATE_NO_WINDOW)
-        .spawn();
-    Ok(match deleted {
-        Ok(_) => format!("Deleted {}. The running copy goes once it closes.", exe.display()),
-        Err(_) => format!("Moved the running Rustyard to {parked_text}, where Windows clears temporary files."),
-    })
+        .spawn()
+}
+
+/// Deletes copies an earlier uninstall left in `dir`. One still in use stays.
+/// Returns how many went.
+pub fn clean_parked(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(PARKED_PREFIX) && name.ends_with(".exe")
+        })
+        .filter(|e| fs::remove_file(e.path()).is_ok())
+        .count()
 }
 
 /// What self update left beside the program: old copies and half-made new ones.
