@@ -12,6 +12,8 @@ struct Fake {
     entry: Option<Vec<(&'static str, Value)>>,
     path: String,
     path_writes: usize,
+    /// `%NAME%` variables `expand` knows; none by default.
+    vars: Vec<(String, String)>,
 }
 
 impl Fake {
@@ -42,6 +44,10 @@ impl System for Fake {
         self.path = value.to_owned();
         self.path_writes += 1;
         Ok(())
+    }
+
+    fn expand(&self, entry: &str) -> String {
+        self.expand_vars(entry)
     }
 }
 
@@ -627,4 +633,123 @@ fn record_update_does_nothing_when_nothing_is_installed() {
     std::fs::remove_dir_all(dir).ok();
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(sys.entry, None);
+}
+
+// ---- round 2: expanded PATH entries ----
+
+impl Fake {
+    /// A Fake whose `expand` knows these `%NAME%` variables.
+    fn with_vars(path: &str, vars: &[(&str, &str)]) -> Fake {
+        Fake {
+            vars: vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            ..Fake::with_path(path)
+        }
+    }
+
+    /// Replaces each known `%NAME%`, ignoring case; unknown ones stay as written.
+    fn expand_vars(&self, entry: &str) -> String {
+        let mut out = String::new();
+        let mut rest = entry;
+        while let Some(start) = rest.find('%') {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('%') else {
+                out.push_str(&rest[start..]);
+                return out;
+            };
+            let name = &after[..end];
+            match self.vars.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+                Some((_, value)) => {
+                    out.push_str(value);
+                    rest = &after[end + 1..];
+                }
+                None => {
+                    out.push('%');
+                    out.push_str(name);
+                    rest = &after[end..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+fn local_vars() -> impl Fn(&str) -> String {
+    let fake = Fake::with_vars("", &[("LOCALAPPDATA", r"C:\Users\u\AppData\Local")]);
+    move |e: &str| fake.expand_vars(e)
+}
+
+#[test]
+fn the_fake_expands_known_variables_ignoring_case() {
+    let fake = Fake::with_vars("", &[("LOCALAPPDATA", r"C:\L")]);
+    assert_eq!(fake.expand(r"%LocalAppData%\x"), r"C:\L\x");
+    assert_eq!(fake.expand(r"%OTHER%\x;%"), r"%OTHER%\x;%");
+}
+
+#[test]
+fn with_dir_expanded_sees_the_unexpanded_form() {
+    let expand = local_vars();
+    for path in [
+        r"C:\Windows;%LOCALAPPDATA%\Programs\Rustyard",
+        r"C:\Windows;%localappdata%\programs\rustyard\",
+    ] {
+        assert_eq!(with_dir_expanded(path, DIR, &expand).unwrap(), None, "{path}");
+    }
+    assert_eq!(
+        with_dir_expanded(r"C:\Windows;%LOCALAPPDATA%\Other", DIR, &expand).unwrap(),
+        Some(format!(r"C:\Windows;%LOCALAPPDATA%\Other;{DIR}"))
+    );
+}
+
+#[test]
+fn without_dir_expanded_removes_the_unexpanded_form() {
+    let expand = local_vars();
+    assert_eq!(
+        without_dir_expanded(r"C:\a;%LOCALAPPDATA%\Programs\Rustyard;C:\b", DIR, &expand),
+        Some(r"C:\a;C:\b".to_owned())
+    );
+}
+
+#[test]
+fn install_leaves_the_path_alone_when_it_names_home_through_a_variable() {
+    let (dir, paths, from) = setup("self-install-var-path", b"x");
+    let before = r"C:\Windows;%RTHOME%";
+    let home = home_text(&paths);
+    let mut sys = Fake::with_vars(before, &[("RTHOME", &home)]);
+    install_with(&paths, "1.2.3", &from, &mut sys).unwrap();
+    let after_install = (sys.path.clone(), sys.path_writes);
+    uninstall_with(&paths, &mut sys).unwrap();
+    std::fs::remove_dir_all(dir).ok();
+    assert_eq!(after_install, (before.to_owned(), 0), "install saw home on PATH");
+    assert_eq!(sys.path, before, "uninstall kept the entry install did not add");
+}
+
+/// Implements only what `System` requires.
+struct Bare;
+
+impl System for Bare {
+    fn set_uninstall_entry(&mut self, _: &[(&'static str, Value)]) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn remove_uninstall_entry(&mut self) -> crate::Result<()> {
+        Ok(())
+    }
+
+    fn user_path(&self) -> crate::Result<String> {
+        Ok(String::new())
+    }
+
+    fn set_user_path(&mut self, _: &str) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_default_expand_changes_nothing() {
+    for entry in [r"%LOCALAPPDATA%\Programs\Rustyard", r"C:\Windows", "", "%"] {
+        assert_eq!(Bare.expand(entry), entry);
+    }
+    assert_eq!(Fake::default().expand(r"%LOCALAPPDATA%\x"), r"%LOCALAPPDATA%\x");
 }
