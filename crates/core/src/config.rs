@@ -1,6 +1,6 @@
 use crate::paths::Paths;
 use crate::pkgmgr::Manager;
-use crate::{Result, registry};
+use crate::{Result, bail, registry};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
@@ -39,6 +39,22 @@ pub struct Config {
     /// Asked once, after the first app Rustyard installs, to star Rustyard.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub star_asked: bool,
+    /// Set when config.toml holds settings that were neither loaded nor kept.
+    /// Only `load_noting` can set it; visible so `..Config::default()` works.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub unsaved: Unsaved,
+}
+
+/// Why `save` must not replace config.toml, if it must not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unsaved(Option<Why>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    NotOpened,
+    /// It did not parse, and copying it aside failed.
+    NotKept,
 }
 
 /// A manager this version does not know means a direct download, not that the
@@ -68,6 +84,7 @@ impl Default for Config {
             auto_update: BTreeSet::new(),
             start_menu_answered: false,
             star_asked: false,
+            unsaved: Unsaved(None),
         }
     }
 }
@@ -79,32 +96,70 @@ impl Config {
 
     /// Like `load`, plus what to tell the user when config.toml did not read.
     pub fn load_noting(paths: &Paths) -> (Config, Option<String>) {
-        let Ok(bytes) = std::fs::read(&paths.config_file) else {
-            return (Config::default(), None);
+        let bytes = match std::fs::read(&paths.config_file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Config::default(), None),
+            Err(e) => {
+                let note = format!(
+                    "Your settings in {} could not be opened ({e}), so Rustyard is using default settings. \
+                     Changes to settings will not be saved. Restart Rustyard once the file can be opened.",
+                    paths.config_file.display()
+                );
+                return (Config::unsaved(Why::NotOpened), Some(note));
+            }
         };
         let parsed = std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok());
         if let Some(config) = parsed {
             return (config, None);
         }
         // Keep what the user wrote, so the next save cannot lose it.
-        // Best effort: defaults still load if this copy fails.
+        // Defaults still load if this copy fails, but are never saved.
         let bad = paths.config_file.with_extension("toml.bad");
-        let note = match std::fs::write(&bad, &bytes) {
-            Ok(()) => format!(
-                "Your settings in {} could not be read, so Rustyard started with default settings. \
-                 Your file was kept as {}.",
-                paths.config_file.display(),
-                bad.display()
-            ),
-            Err(_) => format!(
-                "Your settings in {} could not be read, so Rustyard is using default settings.",
-                paths.config_file.display()
-            ),
-        };
-        (Config::default(), Some(note))
+        match std::fs::write(&bad, &bytes) {
+            Ok(()) => {
+                let note = format!(
+                    "Your settings in {} could not be read, so Rustyard started with default settings. \
+                     Your file was kept as {}.",
+                    paths.config_file.display(),
+                    bad.display()
+                );
+                (Config::default(), Some(note))
+            }
+            Err(e) => {
+                let note = format!(
+                    "Your settings in {} could not be read, so Rustyard is using default settings. \
+                     Changes to settings will not be saved, because your file could not be copied to {} ({e}). \
+                     Correct or delete the file, then restart Rustyard.",
+                    paths.config_file.display(),
+                    bad.display()
+                );
+                (Config::unsaved(Why::NotKept), Some(note))
+            }
+        }
     }
 
+    fn unsaved(why: Why) -> Config {
+        Config {
+            unsaved: Unsaved(Some(why)),
+            ..Config::default()
+        }
+    }
+
+    /// Refused when the user's own settings never loaded: saving would
+    /// replace them with defaults.
     pub fn save(&self, paths: &Paths) -> Result<()> {
+        let file = paths.config_file.display();
+        match self.unsaved.0 {
+            Some(Why::NotOpened) => bail!(
+                "nothing was saved, because {file} could not be opened when Rustyard started and saving would \
+                 replace your settings in it. Restart Rustyard once the file can be opened."
+            ),
+            Some(Why::NotKept) => bail!(
+                "nothing was saved, because {file} could not be read or copied when Rustyard started and saving \
+                 would replace what you wrote in it. Correct or delete the file, then restart Rustyard."
+            ),
+            None => {}
+        }
         crate::receipts::write_atomic(&paths.config_file, toml::to_string_pretty(self)?.as_bytes())
     }
 }

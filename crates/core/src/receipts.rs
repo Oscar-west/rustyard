@@ -165,10 +165,13 @@ pub fn load_all(paths: &Paths) -> Vec<Receipt> {
 }
 
 /// The receipt files `load_all` skips because they cannot be read or do not
-/// parse, sorted. A missing folder has none.
+/// parse, sorted. A missing folder has none; one that cannot be listed is
+/// itself what does not read.
 pub fn unreadable(paths: &Paths) -> Vec<PathBuf> {
-    let Ok(dir) = std::fs::read_dir(&paths.receipts) else {
-        return Vec::new();
+    let dir = match std::fs::read_dir(&paths.receipts) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(_) => return vec![paths.receipts.clone()],
     };
     let mut v: Vec<PathBuf> = dir
         .filter_map(|e| e.ok())

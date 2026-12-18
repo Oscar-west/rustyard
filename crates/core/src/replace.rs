@@ -201,8 +201,14 @@ fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// Why `sync` would leave everything as it is: some receipt does not read.
-pub(crate) fn unreadable_note(paths: &Paths) -> Option<String> {
+pub fn unreadable_note(paths: &Paths) -> Option<String> {
     let files = receipts::unreadable(paths);
+    if files.contains(&paths.receipts) {
+        return Some(format!(
+            "The receipts folder {} could not be read, so the old names were left as they are.",
+            paths.receipts.display()
+        ));
+    }
     let n = files.len();
     let s = if n == 1 { "" } else { "s" };
     let names: Vec<String> = files
