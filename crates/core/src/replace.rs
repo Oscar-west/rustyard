@@ -345,8 +345,109 @@ fn edit_profile(file: &Path, line: Option<&str>) -> Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    // Written in place: profiles are often symlinks into a dotfiles folder.
-    fs::write(file, new)?;
+    // Through a temp file next to the link's target, so a symlink into a
+    // dotfiles folder stays a link and a failed write never empties it.
+    write_profile(file, new.as_bytes())?;
+    Ok(())
+}
+
+fn write_profile(file: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    write_profile_with(file, |f| f.write_all(bytes))
+}
+
+/// Write a profile without a moment where it is empty: a temp file beside
+/// the real one replaces it, or, when no temp file can be made, a backup is
+/// kept before writing in place.
+fn write_profile_with(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
+    let real = match fs::canonicalize(file) {
+        Ok(p) => p,
+        // A new profile, or a link to a file not there yet: nothing to lose.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return write_in_place(file, write),
+        Err(e) => return Err(e.into()),
+    };
+    let name = real.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = real.with_file_name(format!("{name}.rustyard-tmp{}", std::process::id()));
+    let mut f = match fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&tmp)
+    {
+        Ok(f) => f,
+        Err(_) => {
+            // Read-only folder, or something in the way. The backup holds the
+            // user's own text, so one already there is never replaced.
+            let mut bak = file.as_os_str().to_owned();
+            bak.push(".rustyard-bak");
+            if fs::symlink_metadata(&bak).is_err() {
+                fs::copy(&real, &bak)?;
+            }
+            return write_in_place(&real, write);
+        }
+    };
+    let r = (|| -> Result<()> {
+        write(&mut f)?;
+        f.sync_all()?;
+        drop(f);
+        let meta = fs::metadata(&real)?;
+        fs::set_permissions(&tmp, meta.permissions())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // Best effort: only root may give a file away, and a profile we
+            // can write is usually ours already.
+            let _ = std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid()));
+        }
+        replace_file(&real, &tmp)
+    })();
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r
+}
+
+fn write_in_place(file: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(file)?;
+    write(&mut f)?;
+    f.sync_all()?;
+    Ok(())
+}
+
+/// Put `tmp` in `real`'s place. ReplaceFileW keeps the profile's ACL, owner
+/// and attributes such as hidden; a plain rename is the fallback.
+#[cfg(windows)]
+fn replace_file(real: &Path, tmp: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW};
+    use windows::core::PCWSTR;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (r, t) = (wide(real), wide(tmp));
+    // SAFETY: both names are NUL-terminated and outlive the call; the
+    // backup name and the reserved pointers are null, as the API allows.
+    let replaced = unsafe {
+        ReplaceFileW(
+            PCWSTR(r.as_ptr()),
+            PCWSTR(t.as_ptr()),
+            PCWSTR::null(),
+            REPLACEFILE_IGNORE_MERGE_ERRORS,
+            None,
+            None,
+        )
+    };
+    if replaced.is_err() {
+        fs::rename(tmp, real)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn replace_file(real: &Path, tmp: &Path) -> Result<()> {
+    fs::rename(tmp, real)?;
     Ok(())
 }
 
