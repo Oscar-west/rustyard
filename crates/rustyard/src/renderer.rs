@@ -122,7 +122,8 @@ pub fn confirm_started() {
 
 /// While a DX12 start is unconfirmed: never use DX12 again and start a
 /// software-rendered copy with the same arguments. True once that copy runs.
-pub fn retry_in_software(why: &str) -> bool {
+/// `detached`: this process has no console, so the copy must not get one.
+pub fn retry_in_software(why: &str, detached: bool) -> bool {
     let Some(s) = STATE.get().filter(|s| s.marks.dx12_unconfirmed()) else {
         return false;
     };
@@ -130,7 +131,18 @@ pub fn retry_in_software(why: &str) -> bool {
     log(&format!(
         "DX12 failed while starting: {why}; retrying with the software renderer"
     ));
-    std::env::current_exe().is_ok_and(|exe| relaunch_command(&exe, std::env::args_os().skip(1)).spawn().is_ok())
+    std::env::current_exe().is_ok_and(|exe| {
+        let mut cmd = relaunch_command(&exe, std::env::args_os().skip(1));
+        #[cfg(windows)]
+        if detached {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        #[cfg(not(windows))]
+        let _ = detached;
+        cmd.spawn().is_ok()
+    })
 }
 
 #[cfg(test)]

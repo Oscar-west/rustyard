@@ -87,7 +87,7 @@ fn run_gui() -> ExitCode {
             #[cfg(windows)]
             {
                 renderer::log(&format!("could not open the window: {e}"));
-                if renderer::retry_in_software(&e) {
+                if renderer::retry_in_software(&e, !has_console()) {
                     return ExitCode::SUCCESS;
                 }
                 if !has_console() {
@@ -187,7 +187,7 @@ fn report_in_a_box_on_panic() {
         report(info);
         let panic = info.to_string();
         renderer::log(&format!("panic: {panic}"));
-        if renderer::retry_in_software(&panic) {
+        if renderer::retry_in_software(&panic, !has_console()) {
             return;
         }
         if !has_console() {
