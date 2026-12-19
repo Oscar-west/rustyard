@@ -160,7 +160,10 @@ fn an_uninstall_that_leaves_an_old_name_works_and_says_so() {
             let note = out.message.unwrap_or_else(|| panic!("{case}: nothing was said"));
             assert!(note.contains("old name may be left"), "{case}: {note}");
             assert!(note.contains(&in_the_way.display().to_string()), "{case}: {note}");
-            assert!(note.contains("remove Rustyard's lines for Tool"), "{case}: {note}");
+            // Without names of its own, Tool may only have some nobody knows of.
+            assert_eq!(note.contains("remove Rustyard's lines for Tool"), own, "{case}: {note}");
+            let any = note.contains("remove any line that opens Tool");
+            assert_eq!(any, !own && damaged, "{case}: {note}");
             assert!(!note.contains("given back"), "{case}: {note}");
             assert_eq!(note.contains("bad.toml"), damaged, "{case}: {note}");
             // Promised only when the next start does try again.

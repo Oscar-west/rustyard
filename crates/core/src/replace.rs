@@ -227,15 +227,31 @@ pub(crate) fn uninstall_note(paths: &Paths, app_name: &str) -> Option<String> {
     unreadable_names(paths).map(|what| format!("{what}, so only the old names of {app_name} were given back."))
 }
 
-/// What uninstalling `app_name` says when a script or a profile could not be
-/// changed. The next start tries again only when [`behind`] sees a difference.
-pub(crate) fn left_note(paths: &Paths, app_name: &str, why: &Error) -> String {
-    let unreadable = unreadable_names(paths).map_or_else(String::new, |what| format!(" {what}."));
-    let again = if behind(paths) { "open Rustyard again, or " } else { "" };
-    format!(
-        "An old name may be left in new terminals: {why}.{unreadable} When nothing blocks that file, \
-         {again}remove Rustyard's lines for {app_name} from it yourself."
-    )
+/// What uninstalling `r` says when a script or a profile could not be changed.
+/// The next start tries again only when [`behind`] sees a difference.
+pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error) -> String {
+    let unreadable = unreadable_names(paths);
+    let again = behind(paths).then(|| "open Rustyard again".to_string());
+    let by_hand = if !r.replaces.is_empty() {
+        Some(format!("remove Rustyard's lines for {} from it yourself", r.name))
+    } else {
+        // Installed again over a receipt that did not read, it may have names
+        // that its receipt does not know.
+        let any = || format!("remove any line that opens {} from it yourself", r.name);
+        unreadable.is_some().then(any)
+    };
+    let mut note = format!("An old name may be left in new terminals: {why}.");
+    if let Some(what) = unreadable {
+        note += &format!(" {what}.");
+    }
+    if let Some(todo) = [again, by_hand]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| format!("{a}, or {b}"))
+    {
+        note += &format!(" When nothing blocks that file, {todo}.");
+    }
+    note
 }
 
 /// The start of a sentence on which receipts could not be read, if any.

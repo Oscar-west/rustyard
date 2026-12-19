@@ -459,7 +459,7 @@ pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Remova
     // `sync` removes no name while a receipt is unreadable, so take out only
     // this app's names, or they would open the removed program. The app is
     // gone either way, so an old name left behind is only a note.
-    let left = |why| crate::replace::left_note(paths, &r.name, &why);
+    let left = |why| crate::replace::left_note(paths, r, &why);
     let note = if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
         crate::replace::release(paths, r).map_or_else(|why| Some(left(why)), |changed| changed.then_some(note))
     } else if !r.replaces.is_empty() || crate::replace::behind(paths) {
