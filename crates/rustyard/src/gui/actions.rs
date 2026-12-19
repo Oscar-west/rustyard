@@ -64,7 +64,7 @@ impl Rustyard {
                     said.push(rename_note(&paths, app, names, *mode, blocked.as_deref()));
                 }
                 for n in said.into_iter().flatten() {
-                    if !notes.contains(&n) {
+                    if !notes.iter().any(|said| said.ends_with(n.as_str())) {
                         notes.push(n);
                     }
                 }
@@ -803,8 +803,7 @@ fn rename_note(paths: &Paths, app: &App, names: &[String], mode: NameMode, block
         Err(e) => Some(e.to_string()),
         // Done, but a shell will not see it yet.
         Ok(m) if blocked == Some(m.as_str()) => Some(short_blocked()),
-        // Nothing was replaced, because a receipt does not read.
-        Ok(m) => replace::unreadable_note(paths).filter(|n| *n == m),
+        Ok(_) => None,
     }
 }
 

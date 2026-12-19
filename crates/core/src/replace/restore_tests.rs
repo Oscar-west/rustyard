@@ -1,5 +1,5 @@
-//! `restore` must not claim the original opens again when `sync` changed
-//! nothing because a receipt could not be read.
+//! `restore` must not claim the original opens again when `sync` would
+//! change nothing because a receipt could not be read.
 
 use super::*;
 use crate::assets::Format;
@@ -53,19 +53,40 @@ fn synced(paths: &Paths, r: &Receipt) -> Vec<u8> {
 }
 
 #[test]
-fn restore_with_an_unreadable_receipt_says_nothing_changed() {
+fn restore_with_an_unreadable_receipt_fails_and_changes_nothing() {
     let (dir, paths) = paths_in("restore-unreadable");
     let before = synced(&paths, &receipt("a-id", "ls", Mode::Redirect));
     fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
-    let msg = restore(&paths, "a-id").unwrap();
+    let msg = restore(&paths, "a-id").unwrap_err().to_string();
     assert!(msg.contains("could not be read"), "message: {msg}");
-    assert!(
-        !msg.contains("opens the original again"),
-        "restore claimed success while sync changed nothing: {msg}"
+    assert_eq!(
+        receipts::load(&paths, "a-id").unwrap().replaces.len(),
+        1,
+        "restore dropped the takeover from the receipt"
     );
     let script = native(&paths);
     assert!(script.exists(), "restore removed {}", script.display());
     assert_eq!(fs::read(script).unwrap(), before, "restore rewrote the script");
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn apply_with_an_unreadable_receipt_fails_and_changes_nothing() {
+    let (dir, paths) = paths_in("apply-unreadable");
+    let r = receipt("eza", "ls", Mode::Redirect);
+    let before = synced(&paths, &r);
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+    let manifest = "name = \"eza\"\nrepository = \"https://github.com/a/eza\"\nbinaries = [\"eza\"]";
+    let app = App {
+        manifest: crate::manifest::Manifest::parse(manifest, "eza").unwrap(),
+        meta: Default::default(),
+    };
+    let msg = apply(&paths, &app, &["cat".to_string()], Mode::Redirect)
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("could not be read"), "message: {msg}");
+    assert_eq!(receipts::load(&paths, "eza").unwrap(), r, "apply changed the receipt");
+    assert_eq!(fs::read(native(&paths)).unwrap(), before, "apply rewrote the script");
     fs::remove_dir_all(dir).ok();
 }
 

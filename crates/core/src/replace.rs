@@ -125,6 +125,7 @@ pub(crate) fn refresh(r: &mut Receipt, app: &App) -> bool {
 /// Let the installed `app` take over `commands`. Returns what changed, in
 /// words. A name belongs to one app at a time; the latest choice wins.
 pub fn apply(paths: &Paths, app: &App, commands: &[String], mode: Mode) -> Result<String> {
+    refuse_while_unreadable(paths)?;
     let Some(mut r) = receipts::load(paths, app.id()) else {
         bail!("{} is not installed", app.manifest.name);
     };
@@ -175,6 +176,7 @@ pub fn apply(paths: &Paths, app: &App, commands: &[String], mode: Mode) -> Resul
 }
 
 pub fn restore(paths: &Paths, id: &str) -> Result<String> {
+    refuse_while_unreadable(paths)?;
     let Some(mut r) = receipts::load(paths, id) else {
         bail!("`{id}` is not installed");
     };
@@ -184,11 +186,6 @@ pub fn restore(paths: &Paths, id: &str) -> Result<String> {
     let names = quoted(r.replaces.iter().map(|t| t.command.as_str()));
     r.replaces.clear();
     receipts::save(paths, &r)?;
-    // An unreadable receipt makes sync change nothing; say so, not success.
-    // A PowerShell policy block keeps the success text: it never took over.
-    if let Some(note) = unreadable_note(paths) {
-        return Ok(note);
-    }
     sync(paths)?;
     Ok(format!(
         "In new terminals, {names} opens the original again. {} is still installed.",
@@ -198,6 +195,15 @@ pub fn restore(paths: &Paths, id: &str) -> Result<String> {
 
 fn quoted<'a>(names: impl Iterator<Item = &'a str>) -> String {
     names.map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+}
+
+/// `sync` changes nothing while a receipt does not read, so neither may a
+/// change of names: it would be saved, yet not take effect.
+fn refuse_while_unreadable(paths: &Paths) -> Result<()> {
+    match unreadable_note(paths) {
+        Some(note) => Err(Error::new(note)),
+        None => Ok(()),
+    }
 }
 
 /// Why `sync` would leave everything as it is: some receipt does not read.
