@@ -227,6 +227,21 @@ pub fn uninstall_note(paths: &Paths, app_name: &str) -> Option<String> {
     unreadable_names(paths).map(|what| format!("{what}, so only the old names of {app_name} were given back."))
 }
 
+/// Whether a script has an old name that goes with the uninstalled `r`.
+pub fn has_names(paths: &Paths, r: &Receipt) -> bool {
+    let (gone, others) = (gone(paths, r), takeovers(paths));
+    [Family::Sh, Family::Fish, Family::PowerShell]
+        .into_iter()
+        .any(|f| fs::read_to_string(generated(paths, f)).is_ok_and(|s| without(f, &s, &gone, &others) != s))
+}
+
+/// `script` without the names that go with `gone`.
+fn without(family: Family, script: &str, gone: &[Takeover], others: &[Takeover]) -> String {
+    edited(family, script, |name, text| {
+        (!goes(gone, others, family, name, text)).then(|| text.to_string())
+    })
+}
+
 /// What uninstalling `r` says when a script or a profile could not be changed.
 /// Rustyard itself `stays` or not: its next start tries again, but only when it
 /// sees a difference. With whether an old name may be left.
@@ -248,13 +263,11 @@ fn left_note_in(paths: &Paths, r: &Receipt, why: &Error, stays: bool, profiles: 
         let loaded = || profiles.is_none_or(|all| all.iter().any(|p| p.family == family && loads(p)));
         match fs::read_to_string(&file) {
             Ok(s) => {
-                let without = edited(family, &s, |name, text| {
-                    (!goes(&gone, &others, family, name, text)).then(|| text.to_string())
-                });
+                let named = without(family, &s, &gone, &others) != s;
                 let differs = unreadable.is_none() && (others.is_empty() || s != script(family, &others));
-                if (differs || without != s) && loaded() {
+                if (differs || named) && loaded() {
                     outdated |= differs;
-                    if without != s {
+                    if named {
                         with_names.push(file);
                     }
                 }
@@ -317,7 +330,11 @@ fn left_note_in(paths: &Paths, r: &Receipt, why: &Error, stays: bool, profiles: 
 /// Whether the profile has the line that loads its script, or may have it.
 fn loads(p: &Profile) -> bool {
     match fs::read(&p.file) {
-        Ok(text) => String::from_utf8_lossy(&text).contains(MARKER),
+        // PowerShell also reads UTF-16, which has a NUL beside each of these.
+        Ok(mut text) => {
+            text.retain(|b| *b != 0);
+            String::from_utf8_lossy(&text).contains(MARKER)
+        }
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
 }
