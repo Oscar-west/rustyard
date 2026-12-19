@@ -536,6 +536,40 @@ fn a_second_try_still_tells_of_a_damaged_receipt() {
     }
 }
 
+/// bat's uninstall cannot write the missing script that eza's names need.
+/// Once eza is gone too, no script is needed and nothing is left to say.
+#[test]
+fn uninstalling_every_app_says_only_what_still_holds_at_the_end() {
+    let home = Home::new("self-outdated", "cargo");
+    home.takeover("cargo");
+    home.write("receipts/bat.toml", &receipt("bat", "cargo"));
+    let script = home.script_file();
+    std::fs::remove_file(&script).unwrap();
+    // Waits with bat until the test has blocked the script.
+    home.extend_stub(if cfg!(windows) {
+        ":w\r\nif \"%~2\"==\"bat\" if not exist \"%~dp0go\" goto w\r\n"
+    } else {
+        "while [ \"$2\" = bat ] && [ ! -e \"${0%/*}/go\" ]; do :; done\n"
+    });
+    let child = home
+        .command(&["self", "uninstall", "--apps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A folder where Rustyard puts the new script first.
+    let blocked = script.with_extension(format!("tmp{}", child.id()));
+    std::fs::create_dir(&blocked).unwrap();
+    home.write("stubs/go", "");
+    let out = child.wait_with_output().unwrap();
+
+    assert_eq!(home.calls(), ["uninstall bat", "uninstall eza"]);
+    assert!(!script.exists());
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(!said(&out).contains("could not"), "{}", said(&out));
+}
+
 /// Every app's uninstall finds the same script in use.
 #[cfg(windows)]
 #[test]
