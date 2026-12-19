@@ -104,12 +104,11 @@ fn fit_lines(s: &str, size: f32, line_height: text::LineHeight, room: iced::Size
     let (Some(line), Some(_)) = (lines.next(), lines.next()) else {
         return s;
     };
-    // Where its letters start and end, from the last back: a letter made of
+    // Where its letters end, from the last back: a letter made of
     // several characters is never split. A line read from the right has them
     // in the order they are drawn, so they are sorted.
-    let mut ends: Vec<usize> = line.glyphs.iter().flat_map(|g| [g.start, g.end]).collect();
+    let mut ends: Vec<usize> = line.glyphs.iter().map(|g| g.end).collect();
     ends.sort_unstable_by(|a, b| b.cmp(a));
-    ends.dedup();
     ends.into_iter()
         .filter_map(|end| Some(format!("{}…", s.get(..end)?.trim_end())))
         .find(|cut| shape(cut).buffer().layout_runs().count() <= most)
@@ -2093,6 +2092,10 @@ mod tests {
         let start = shown.strip_suffix('…');
         let start = start.unwrap_or_else(|| panic!("cut without an ellipsis in {room:?}: {shown}"));
         assert!(s.starts_with(start) && start.len() < s.len(), "{shown}");
+        assert!(
+            !start.ends_with(char::is_whitespace),
+            "a space before the ellipsis: {shown}"
+        );
         assert!(between_letters(&s, start.len()), "cut inside a letter: {shown}");
         assert_eq!(used, fit, "more fits in {room:?}: {shown}");
     }
@@ -2154,6 +2157,48 @@ mod tests {
                 assert_whole_lines(app.description(), shown, size, line_height, room);
             }
         }
+    }
+
+    #[test]
+    fn as_many_cards_as_fit_fill_the_page() {
+        for window in 560..2000 {
+            let page = page_width(window as f32);
+            let (cols, width) = columns(page);
+            let used = width * cols as f32 + GAP * (cols - 1) as f32;
+            assert!((used - page).abs() < 0.01, "{cols} cards take {used} of {page}");
+            assert!(cols == 1 || width >= CARD_MIN, "{cols} cards are {width} wide");
+            let one_more = CARD_MIN * (cols + 1) as f32 + GAP * cols as f32;
+            assert!(cols == 3 || one_more > page, "{} cards fit in {page}", cols + 1);
+        }
+    }
+
+    #[test]
+    fn a_card_names_the_first_program_whole_and_how_closely_it_replaces_it() {
+        let renderer = software_renderer();
+        let index = described();
+        let width = columns(page_width(chrome::settings().size.width)).1;
+        let mut checked = 0;
+        for app in &index.apps {
+            let alts = &app.manifest.alternatives_to;
+            let Some(first) = alts.first().map(|a| index.incumbent_name(a.name())) else {
+                continue;
+            };
+            let lead = format!("for {first}");
+            let more = if alts.len() > 1 { "…" } else { "" };
+            if heading_width(&format!("{lead}{more}")) > width - 44.0 {
+                continue;
+            }
+            checked += 1;
+            let (_, texts) = lay_out(body_of(&index, app, width), Size::new(width, CARD_HEIGHT), &renderer);
+            let says = |what: &dyn Fn(&str) -> bool| texts.iter().any(|(t, _)| what(t));
+            assert!(says(&|t| t.starts_with(&lead)), "{first} is cut: {texts:?}");
+            let fit = match app.manifest.overall_relation() {
+                Relation::Direct => "Direct",
+                Relation::Partial => "Partial",
+            };
+            assert!(says(&|t| t == fit), "no {fit}: {texts:?}");
+        }
+        assert!(checked > 100, "{checked}");
     }
 
     #[test]
