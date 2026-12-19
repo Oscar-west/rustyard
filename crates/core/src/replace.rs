@@ -227,6 +227,17 @@ pub(crate) fn uninstall_note(paths: &Paths, app_name: &str) -> Option<String> {
     unreadable_names(paths).map(|what| format!("{what}, so only the old names of {app_name} were given back."))
 }
 
+/// What uninstalling `app_name` says when a script or a profile could not be
+/// changed. The next start tries again only when [`behind`] sees a difference.
+pub(crate) fn left_note(paths: &Paths, app_name: &str, why: &Error) -> String {
+    let unreadable = unreadable_names(paths).map_or_else(String::new, |what| format!(" {what}."));
+    let again = if behind(paths) { "open Rustyard again, or " } else { "" };
+    format!(
+        "An old name may be left in new terminals: {why}.{unreadable} When nothing blocks that file, \
+         {again}remove Rustyard's lines for {app_name} from it yourself."
+    )
+}
+
 /// The start of a sentence on which receipts could not be read, if any.
 fn unreadable_names(paths: &Paths) -> Option<String> {
     let files = receipts::unreadable(paths);
@@ -516,20 +527,22 @@ fn scripts_allowed(exe: &str) -> bool {
 }
 
 fn write(paths: &Paths, takeovers: &[Takeover], profiles: &[Profile]) -> Result<()> {
+    let mut done = Vec::new();
     for family in [Family::Sh, Family::Fish, Family::PowerShell] {
         let file = generated(paths, family);
         let used = is_native(family) || profiles.iter().any(|p| p.family == family);
         if !takeovers.is_empty() && used {
-            receipts::write_atomic(&file, script(family, takeovers).as_bytes())?;
+            done.push(receipts::write_atomic(&file, script(family, takeovers).as_bytes()));
         } else if file.exists() {
-            fs::remove_file(&file)?;
+            done.push(fs::remove_file(&file).map_err(io_at("remove", &file)));
         }
     }
     let edit = |p: &Profile| {
         let line = (!takeovers.is_empty()).then(|| load_line(p.family, &generated(paths, p.family)));
         edit_profile(&p.file, line.as_deref())
     };
-    all(profiles.iter().map(edit).collect())
+    done.extend(profiles.iter().map(edit));
+    all(done)
 }
 
 /// Set or remove Rustyard's one line, leaving everything else as it is.
@@ -577,7 +590,7 @@ fn edit_profile(file: &Path, line: Option<&str>) -> Result<()> {
         return Ok(());
     }
     if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir)?;
+        fs::create_dir_all(dir).map_err(io_at("create", dir))?;
     }
     // Through a temp file next to the link's target, so a symlink into a
     // dotfiles folder stays a link and a failed write never empties it.

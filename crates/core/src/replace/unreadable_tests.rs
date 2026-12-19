@@ -553,7 +553,9 @@ fn a_script_that_cannot_be_changed_is_named_and_stops_no_other() {
 #[test]
 fn apply_and_restore_still_fail_when_the_script_cannot_be_changed() {
     let (dir, paths) = paths_in("failure-stays");
-    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    let mut r = receipt("eza", "ls", Mode::Redirect);
+    r.executables = vec![paths.bin.join("eza")];
+    synced(&paths, &r);
     let file = block(&paths, if cfg!(windows) { Family::PowerShell } else { Family::Sh });
     let file = file.display().to_string();
     let manifest = "name = \"eza\"\nrepository = \"https://github.com/a/eza\"\nbinaries = [\"eza\"]";
