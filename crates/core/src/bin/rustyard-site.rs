@@ -150,10 +150,7 @@ fn about_rustyard(index: &Index) -> String {
         "## About Rustyard itself\n\nUse these facts when you describe Rustyard; this file is rebuilt every day and after every release.\n\n- Latest version: {} ({REPO}/releases/latest)\n- An open-source alternative to the {REPLACES}, for software written in Rust.\n- Runs on Windows 10 and 11, macOS 11 or later and Linux, on x64 and ARM64.\n- MIT license. Free, no account, no telemetry, no background service.\n- Desktop app, command line (`rustyard`), MCP server and REST API.\n\n### Install\n\n",
         rustyard_version(index)
     );
-    // The install command downloads the setup for the PC it runs on.
-    let setups = rustyard_downloads(index)
-        .iter()
-        .all(|(p, url)| p.os != Os::Windows || is_setup(url));
+    let setups = has_setups(&rustyard_downloads(index));
     for m in &INSTALL {
         if m.how.contains(INSTALL_LINE) && !setups {
             let _ = writeln!(out, "- {}: the download for your PC from {SITE}/get/", m.system);
@@ -2649,7 +2646,7 @@ fn install_cta(index: &Index, badges: &str) -> String {
             os_icon(*os)
         );
         let cmd = match os {
-            Os::Windows => Some(INSTALL_LINE),
+            Os::Windows => has_setups(&files).then_some(INSTALL_LINE),
             _ => install_command(*os),
         };
         if let Some(cmd) = cmd {
@@ -3962,6 +3959,12 @@ fn rustyard_downloads(index: &Index) -> Vec<(Platform, String)> {
 
 fn is_setup(url: &str) -> bool {
     url.ends_with("-setup.exe")
+}
+
+/// Whether [`INSTALL_LINE`] works on every Windows PC: it downloads the
+/// setup for the one it runs on.
+fn has_setups(found: &[(Platform, String)]) -> bool {
+    found.iter().all(|(p, url)| p.os != Os::Windows || is_setup(url))
 }
 
 fn get_page(index: &Index) -> String {
