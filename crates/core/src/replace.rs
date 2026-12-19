@@ -516,8 +516,11 @@ fn clear_lines_in(paths: &Paths, first: &[String], said: &[String], profiles: &[
         };
         let why = why.to_string();
         // Nobody knows what a profile that does not read has. A first try only
-        // needed to change it when Rustyard had a script for it.
-        if tells(said, &why) || (line.is_err() && !tells(first, &why)) {
+        // needed to change it when Rustyard had a script for it, and may have
+        // failed for another reason.
+        let file = p.file.display();
+        let tried = tells(first, &format!("{file}:")) || tells(first, &format!("{file} "));
+        if tells(said, &why) || (line.is_err() && !tried) {
             continue;
         }
         let is = if line.is_ok() { "is" } else { "may be" };
