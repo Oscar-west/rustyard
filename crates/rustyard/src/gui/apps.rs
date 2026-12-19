@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::{Row, column};
+use iced::widget::{Row, column, responsive};
 use pixels::Ink;
 use rustyard_core::compat::Outcome;
 
@@ -76,9 +76,56 @@ fn fit_line(s: &str, room: f32) -> String {
     clip(s, n)
 }
 
-#[cfg(test)]
-fn fit_lines(s: &str, _size: f32, _line_height: text::LineHeight, _room: iced::Size) -> String {
-    s.to_string()
+/// `s` on as many whole lines as `room` holds, cut with an ellipsis where it
+/// needs more. Line breaks in it count as spaces.
+fn fit_lines(s: &str, size: f32, line_height: text::LineHeight, room: iced::Size) -> String {
+    use iced::advanced::text::{Alignment, Paragraph, Renderer, Text};
+    let shape = |s: &str| {
+        <iced::Renderer as Renderer>::Paragraph::with_text(Text {
+            content: s,
+            bounds: iced::Size::new(room.width, f32::INFINITY),
+            size: size.into(),
+            line_height,
+            font: style::UI,
+            align_x: Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::default(),
+            wrapping: text::Wrapping::WordOrGlyph,
+        })
+    };
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A line that only rounding makes higher than the room still fits.
+    let most = (room.height / line_height.to_absolute(size.into()).0 + 0.01) as usize;
+    let Some(last) = most.checked_sub(1) else {
+        return String::new();
+    };
+    let whole = shape(&s);
+    let mut lines = whole.buffer().layout_runs().skip(last);
+    let (Some(line), Some(_)) = (lines.next(), lines.next()) else {
+        return s;
+    };
+    // Where its letters start and end, from the last back: a letter made of
+    // several characters is never split. A line read from the right has them
+    // in the order they are drawn, so they are sorted.
+    let mut ends: Vec<usize> = line.glyphs.iter().flat_map(|g| [g.start, g.end]).collect();
+    ends.sort_unstable_by(|a, b| b.cmp(a));
+    ends.dedup();
+    ends.into_iter()
+        .filter_map(|end| Some(format!("{}…", s.get(..end)?.trim_end())))
+        .find(|cut| shape(cut).buffer().layout_runs().count() <= most)
+        .unwrap_or_else(|| "…".to_string())
+}
+
+/// What an app is, on as many whole lines as there is room for.
+fn description<'a>(s: &'a str, size: f32, line_height: text::LineHeight) -> Element<'a, Message> {
+    responsive(move |room| {
+        muted(fit_lines(s, size, line_height, room))
+            .size(size)
+            .line_height(line_height)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .into()
+    })
+    .into()
 }
 
 /// The smallest a card's "for X." line gets. A name as wide as the whole line
@@ -188,7 +235,6 @@ fn card_body<'a>(
     let line = width - 44.0;
     // About how many characters of the name fit.
     let big = (line / 12.2) as usize;
-    let about = (3.0 * line / 8.2) as usize;
 
     let mut marks = column![].spacing(6).align_x(Alignment::End);
     if app.unofficial().is_some() {
@@ -207,9 +253,7 @@ fn card_body<'a>(
     let body = column![
         row![logo, Space::new().width(FILL), marks].align_y(Alignment::Start),
         what,
-        container(muted(clip(app.description(), about)).size(14.5))
-            .height(FILL)
-            .clip(true),
+        description(app.description(), 14.5, text::LineHeight::default()),
         soft_line(),
         meta.height(30),
     ]
@@ -227,9 +271,8 @@ fn card_body<'a>(
 
 /// Two lines on what an app is, for a compact card.
 fn shop_about(app: &App) -> Element<'_, Message> {
-    container(muted(clip(app.description(), 72)).size(13).line_height(1.35))
+    container(description(app.description(), 13.0, text::LineHeight::Relative(1.35)))
         .height(36)
-        .clip(true)
         .into()
 }
 
