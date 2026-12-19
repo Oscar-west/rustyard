@@ -4,7 +4,7 @@
 //!       Offline checks: every manifest parses and validates, ids match file
 //!       names, no duplicate applications, incumbents are well-formed.
 //!
-//!   rustyard-registry build <registry-dir> <out.json> [previous.json] [--full]
+//!   rustyard-registry build <registry-dir> <out.json> [previous.json] [--full] [--compat compat.json]
 //!       Everything `validate` does, plus for each application: confirm the
 //!       repository exists and is mainly Rust, fetch its metadata and newest
 //!       release that is not blocked, check that
@@ -21,10 +21,20 @@
 //!       checked for a GitHub build attestation; files seen before keep the
 //!       answer they had.
 //!
+//!       With `--compat compat.json`, the compatibility tests there that
+//!       describe each offered release go into the index (see `compat`);
+//!       without it, tests already in the index are kept while they still
+//!       describe the offered release.
+//!
 //!   rustyard-registry check <registry-dir> [<id>...]
 //!       Everything `validate` does, plus the online checks of `build` for the
 //!       named applications only. Writes nothing. Pull requests use it so a
 //!       new manifest costs a few API requests instead of a full rebuild.
+//!
+//!   rustyard-registry partials <base-dir> <registry-dir> [<id>...]
+//!       For the named applications, every partial alternative that differs
+//!       from `<base-dir>` must have `notes`, `compared_on` and `checked`.
+//!       Pull requests run it with the base branch's registry. Offline.
 //!
 //! Set GITHUB_TOKEN to avoid the anonymous API rate limit.
 
@@ -35,7 +45,7 @@ use rustyard_core::platform::{Os, Platform};
 use rustyard_core::policy::{Policy, established, now_secs, rfc3339};
 use rustyard_core::registry::{self, App, Incumbent, Index, Meta, RustShare, SCHEMA, normalize};
 use rustyard_core::virustotal;
-use rustyard_core::{github, net, self_update, version};
+use rustyard_core::{compat, github, net, self_update, version};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -55,18 +65,17 @@ fn main() -> ExitCode {
                 policy.block.len()
             );
         }),
-        ["build", dir, out, rest @ ..] => {
-            let full = rest.contains(&"--full");
-            match rest.iter().filter(|a| **a != "--full").collect::<Vec<_>>().as_slice() {
-                [] => build(Path::new(dir), Path::new(out), None, full),
-                [previous] => build(Path::new(dir), Path::new(out), Some(Path::new(previous)), full),
-                _ => Err(vec!["usage: build <dir> <out.json> [previous.json] [--full]".into()]),
-            }
-        }
+        ["build", dir, out, rest @ ..] => match build_options(rest) {
+            Some(o) => build(Path::new(dir), Path::new(out), o.previous, o.full, o.compat),
+            None => Err(vec![
+                "usage: build <dir> <out.json> [previous.json] [--full] [--compat compat.json]".into(),
+            ]),
+        },
         ["check", dir, ids @ ..] => check(Path::new(dir), ids),
         ["review", dir, out, files @ ..] => review_files(Path::new(dir), Path::new(out), files),
+        ["partials", base, dir, ids @ ..] => partials(Path::new(base), Path::new(dir), ids, &rfc3339(now_secs())[..10]),
         _ => Err(vec![
-            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] | check <dir> [<id>...] | review <dir> <out.md> <manifest.toml>..."
+            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] [--compat compat.json] | check <dir> [<id>...] | review <dir> <out.md> <manifest.toml>... | partials <base-dir> <dir> [<id>...]"
                 .into(),
         ]),
     };
@@ -79,6 +88,31 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+struct BuildOptions<'a> {
+    previous: Option<&'a Path>,
+    full: bool,
+    compat: Option<&'a Path>,
+}
+
+fn build_options<'a>(args: &[&'a str]) -> Option<BuildOptions<'a>> {
+    let mut o = BuildOptions {
+        previous: None,
+        full: false,
+        compat: None,
+    };
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--full" => o.full = true,
+            "--compat" => o.compat = Some(Path::new(args.next()?)),
+            flag if flag.starts_with("--") => return None,
+            previous if o.previous.is_none() => o.previous = Some(Path::new(previous)),
+            _ => return None,
+        }
+    }
+    Some(o)
 }
 
 #[derive(Deserialize)]
@@ -166,11 +200,11 @@ fn validate(dir: &Path) -> Result<(Vec<Manifest>, Vec<Incumbent>, Policy), Vec<S
     for m in &manifests {
         for alt in &m.alternatives_to {
             if !incumbents.iter().any(|i| i.matches(alt.name())) {
-                eprintln!(
-                    "note: {}: `{}` is not in incumbents.toml (searchable, but not detected by Oxidize)",
+                errors.push(format!(
+                    "apps/{}.toml: `{}` is not in incumbents.toml. Add it there, or use a name or alias it already has.",
                     m.id,
                     alt.name()
-                );
+                ));
             }
         }
     }
@@ -270,6 +304,7 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
             latest_version: release.as_ref().map(|r| r.tag_name.clone()),
             released_at: release.and_then(|r| r.published_at),
             assets: assets_kept,
+            tested: Vec::new(),
             platforms,
             icon: m.icon.clone().or_else(|| {
                 (info.owner.kind == "Organization")
@@ -555,6 +590,46 @@ fn check(dir: &Path, ids: &[&str]) -> Result<(), Vec<String>> {
     Ok(())
 }
 
+/// Partial alternatives that the named manifests in `dir` add or change
+/// compared with `base` must say what differs, the system they were compared
+/// on and when (`today` or earlier). The ones already there are left alone.
+fn partials(base: &Path, dir: &Path, ids: &[&str], today: &str) -> Result<(), Vec<String>> {
+    let read = |root: &Path, id: &str| -> Option<Manifest> {
+        let text = std::fs::read_to_string(root.join("apps").join(format!("{id}.toml"))).ok()?;
+        Manifest::parse(&text, id).ok()
+    };
+    let mut errors = Vec::new();
+    for id in ids {
+        let Some(m) = read(dir, id) else {
+            errors.push(format!("apps/{id}.toml: missing or invalid"));
+            continue;
+        };
+        let before = read(base, id).map(|b| b.alternatives_to).unwrap_or_default();
+        for alt in m.alternatives_to.iter().filter(|a| !before.contains(a)) {
+            let missing = alt.missing_partial_fields();
+            if !missing.is_empty() {
+                errors.push(format!(
+                    "apps/{id}.toml: the partial alternative `{}` needs {}",
+                    alt.name(),
+                    missing.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            if let Some(d) = alt.checked().filter(|d| *d > today) {
+                errors.push(format!(
+                    "apps/{id}.toml: `{}` is checked on {d}, after today",
+                    alt.name()
+                ));
+            }
+        }
+    }
+    if errors.is_empty() {
+        println!("Partial alternatives in {} manifests follow the template.", ids.len());
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// Review manifests submitted in a pull request (see `review`), writing the
 /// comment to `out`, or an empty file when none needs it. Fails when one is
 /// not ready to merge.
@@ -764,8 +839,22 @@ fn reconcile(
     apps
 }
 
-fn build(dir: &Path, out: &Path, previous: Option<&Path>, full: bool) -> Result<(), Vec<String>> {
+fn build(
+    dir: &Path,
+    out: &Path,
+    previous: Option<&Path>,
+    full: bool,
+    compat: Option<&Path>,
+) -> Result<(), Vec<String>> {
     let (manifests, incumbents, policy) = validate(dir)?;
+    let compat = match compat {
+        Some(p) => {
+            let at = |e: String| vec![format!("{}: {e}", p.display())];
+            let bytes = std::fs::read(p).map_err(|e| at(e.to_string()))?;
+            Some(compat::Results::parse(&bytes).map_err(|e| at(e.to_string()))?)
+        }
+        None => None,
+    };
     let previous = match previous {
         Some(p) => {
             let at = |e: String| vec![format!("{}: {e}", p.display())];
@@ -800,6 +889,7 @@ fn build(dir: &Path, out: &Path, previous: Option<&Path>, full: bool) -> Result<
     // After `reconcile`, so changes are compared with every file of the fresh release.
     for a in &mut apps {
         assets::prune(&a.manifest, &mut a.meta.assets);
+        a.meta.tested = tests_of(a, compat.as_ref());
     }
     apps.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
     let index = Index {
@@ -826,6 +916,15 @@ fn build(dir: &Path, out: &Path, previous: Option<&Path>, full: bool) -> Result<
         );
     }
     Ok(())
+}
+
+/// The compatibility tests that describe what `app` offers: from `compat`
+/// when the build has the results file, else those it already carries.
+fn tests_of(app: &App, compat: Option<&compat::Results>) -> Vec<compat::Report> {
+    match compat {
+        Some(results) => results.current(app),
+        None => app.meta.tested.iter().filter(|r| r.describes(app)).cloned().collect(),
+    }
 }
 
 /// The filter `files` and clients use for `os`; `None` when the platform
@@ -1069,12 +1168,79 @@ mod tests {
         assert_eq!(errors, ["`two` and `one` list the same repository"]);
     }
 
+    fn write_app(dir: &Path, id: &str, alternatives: &str) {
+        std::fs::write(
+            dir.join("apps").join(format!("{id}.toml")),
+            format!(
+                "name = \"{id}\"\nrepository = \"https://github.com/a/{id}\"\nalternatives_to = [{alternatives}]\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    const UNTEMPLATED: &str = r#"{ name = "grep", relation = "partial", notes = "Older note." }"#;
+    const DONE: &str =
+        r#"{ name = "ag", relation = "partial", notes = "No PCRE.", compared_on = "linux", checked = "2026-12-18" }"#;
+
+    #[test]
+    fn partials_checks_only_what_a_change_adds() {
+        let base = registry("partials-base", &[]);
+        let head = registry("partials-head", &[]);
+        write_app(&base, "kept", UNTEMPLATED);
+        write_app(&head, "kept", UNTEMPLATED);
+        write_app(&head, "added", &format!("{UNTEMPLATED}, {DONE}"));
+        write_app(&base, "edited", UNTEMPLATED);
+        write_app(&head, "edited", &UNTEMPLATED.replace("Older", "Newer"));
+        let errors = partials(&base, &head, &["kept", "added", "edited"], "2026-12-19").unwrap_err();
+        for d in [base, head] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+        assert_eq!(
+            errors,
+            [
+                "apps/added.toml: the partial alternative `grep` needs `compared_on`, `checked`",
+                "apps/edited.toml: the partial alternative `grep` needs `compared_on`, `checked`",
+            ]
+        );
+    }
+
+    #[test]
+    fn partials_rejects_a_check_in_the_future() {
+        let base = registry("partials-future-base", &[]);
+        let head = registry("partials-future-head", &[]);
+        write_app(&head, "new", DONE);
+        let errors = partials(&base, &head, &["new"], "2026-12-17").unwrap_err();
+        let ok = partials(&base, &head, &["new"], "2026-12-18");
+        for d in [base, head] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+        assert_eq!(errors, ["apps/new.toml: `ag` is checked on 2026-12-18, after today"]);
+        assert_eq!(ok, Ok(()));
+    }
+
     #[test]
     fn check_without_ids_needs_no_network() {
         let dir = registry("offline", &[("one", "a/one")]);
         let result = check(&dir, &[]);
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn every_replaced_program_must_be_in_incumbents_toml() {
+        let dir = registry("unknown-incumbent", &[("one", "a/one")]);
+        assert!(validate(&dir).is_ok());
+        std::fs::write(
+            dir.join("apps").join("one.toml"),
+            "name = \"one\"\nrepository = \"https://github.com/a/one\"\nalternatives_to = [\"GREP\", \"ack\"]\ncategory = \"terminal\"\n",
+        )
+        .unwrap();
+        let errors = validate(&dir).unwrap_err();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(
+            errors,
+            ["apps/one.toml: `ack` is not in incumbents.toml. Add it there, or use a name or alias it already has."]
+        );
     }
 
     #[test]
@@ -1550,5 +1716,45 @@ mod tests {
             "Owner",
             "Tool"
         ));
+    }
+
+    #[test]
+    fn build_takes_previous_full_and_compat_in_any_order() {
+        let o = build_options(&["prev.json", "--compat", "compat.json", "--full"]).unwrap();
+        assert_eq!(o.previous, Some(Path::new("prev.json")));
+        assert_eq!(o.compat, Some(Path::new("compat.json")));
+        assert!(o.full);
+        assert!(build_options(&["--compat"]).is_none());
+        assert!(build_options(&["a.json", "b.json"]).is_none());
+        assert!(build_options(&["--fast"]).is_none());
+    }
+
+    #[test]
+    fn the_index_carries_only_tests_of_the_offered_release() {
+        use rustyard_core::platform::Arch;
+        let linux = Platform {
+            os: Os::Linux,
+            arch: Arch::X86_64,
+        };
+        let test = |version: &str| compat::Report {
+            platform: linux,
+            version: version.into(),
+            sha256: Some(SHA.into()),
+            outcome: compat::Outcome::Starts,
+            tested_at: "2026-12-18T10:00:00Z".into(),
+            detail: None,
+        };
+        let digest = format!("sha256:{SHA}");
+        let mut a = app("v2", None, None, &[(TAR, &digest)]);
+        let mut results = compat::Results::new();
+        results.record("tool", test("v1"));
+        assert!(tests_of(&a, Some(&results)).is_empty());
+        results.record("tool", test("v2"));
+        assert_eq!(tests_of(&a, Some(&results)), vec![test("v2")]);
+
+        a.meta.tested = vec![test("v2")];
+        assert_eq!(tests_of(&a, None), vec![test("v2")], "kept without a results file");
+        a.meta.latest_version = Some("v3".into());
+        assert!(tests_of(&a, None).is_empty(), "dropped once a newer release is offered");
     }
 }

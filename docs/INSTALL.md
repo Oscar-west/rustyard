@@ -3,6 +3,7 @@
 The quick commands for each system are in the [README](../README.md#install). This page covers the rest: which file to download, notes for Windows, macOS and NixOS, building from source, letting an AI assistant install it, and updates.
 
 - [Download](#download)
+- [Command line only](#command-line-only)
 - [From source](#from-source)
 - [Windows, macOS and NixOS](#windows-macos-and-nixos)
 - [Let an AI assistant install it](#let-an-ai-assistant-install-it)
@@ -10,13 +11,16 @@ The quick commands for each system are in the [README](../README.md#install). Th
 
 ## Download
 
-No package manager? Download Rustyard from [rustyard.store](https://rustyard.store/get/), unpack it and run it. On Windows the zip is the portable option: run `rustyard` from it to try Rustyard, or `rustyard self install` to install that copy as the [script](#windows) does.
+No package manager? Download Rustyard from [rustyard.store](https://rustyard.store/get/). On macOS and Linux, unpack it and run it.
+
+On Windows the download is the Rustyard setup: open it, choose OK, and it installs Rustyard as the [script](#windows) does, then opens it. If SmartScreen warns you, choose More info, then Run anyway. `rustyard-...-setup.exe --silent` installs with no questions, for scripts. The zip is the portable option: run `rustyard` from it to try Rustyard without installing.
 
 Or take the file for your system from the [latest release](https://github.com/rustyardorg/rustyard/releases/latest):
 
 | System | x64 | ARM64 |
 |---|---|---|
-| Windows | `rustyard-v<version>-x86_64-pc-windows-msvc.zip` | `rustyard-v<version>-aarch64-pc-windows-msvc.zip` |
+| Windows setup | `rustyard-v<version>-x86_64-pc-windows-msvc-setup.exe` | `rustyard-v<version>-aarch64-pc-windows-msvc-setup.exe` |
+| Windows portable | `rustyard-v<version>-x86_64-pc-windows-msvc.zip` | `rustyard-v<version>-aarch64-pc-windows-msvc.zip` |
 | macOS | `Rustyard-v<version>-macos-universal.zip` | same file |
 | Linux | `rustyard-v<version>-x86_64-unknown-linux-gnu.tar.gz` | `rustyard-v<version>-aarch64-unknown-linux-gnu.tar.gz` |
 | Debian, Ubuntu | `rustyard_<version>-1_amd64.deb` | `rustyard_<version>-1_arm64.deb` |
@@ -26,6 +30,24 @@ Install a `.deb` with `sudo apt install ./rustyard_*.deb` and an `.rpm` with `su
 
 Linux needs glibc 2.35 or later and X11 or Wayland. Every file has a `.sha256` next to it, and `gh attestation verify <file> --repo rustyardorg/rustyard` checks where it was built. The `.deb` and `.rpm` are not signed with a package key, and there is no APT or DNF repository yet.
 
+## Command line only
+
+The `rustyard` command without the window, for terminals, servers and containers: the same commands as the app, built without the GPU and display libraries. On macOS and Linux, x86-64 and ARM64:
+
+```bash
+curl -fsSL https://rustyard.store/install.sh | sh
+```
+
+[The script](../site/install.sh) downloads `rustyard-cli-v<version>-<target>.tar.gz` from the latest release, checks its SHA-256 and that it starts, puts `rustyard` in `~/.local/bin` (next to the programs Rustyard installs) and runs `rustyard path --add` if that folder is not on PATH. `RUSTYARD_VERSION=v1.2.3` picks a release and `RUSTYARD_NO_MODIFY_PATH=1` leaves your shell profiles alone. To remove it, delete `~/.local/bin/rustyard`. It needs glibc 2.35 or later on Linux.
+
+With Homebrew, on macOS or Linux:
+
+```bash
+brew install rustyardorg/tap/rustyard-cli
+```
+
+The app and the Homebrew cask already include the same command, so install one or the other.
+
 ## From source
 
 Rust 1.88 or later:
@@ -34,7 +56,7 @@ Rust 1.88 or later:
 cargo install --git https://github.com/rustyardorg/rustyard --locked rustyard
 ```
 
-On Linux, install `libxkbcommon-dev` and `libwayland-dev` first.
+On Linux, install `libxkbcommon-dev` and `libwayland-dev` first, or add `--no-default-features` to build the command line only.
 
 ## Windows, macOS and NixOS
 
@@ -78,6 +100,6 @@ Ask me before running anything with sudo or administrator rights.
 
 ## Updates
 
-Rustyard tells you when a new version is out. A downloaded copy [updates itself](HOW-IT-WORKS.md#updates). A copy from the Homebrew cask updates with one click: Rustyard runs `brew upgrade --cask rustyardorg/tap/rustyard` for you and shows its progress.
+Rustyard tells you when a new version is out. A downloaded copy, or one from `install.sh`, [updates itself](HOW-IT-WORKS.md#updates). A copy from the Homebrew cask updates with one click: Rustyard runs `brew upgrade --cask rustyardorg/tap/rustyard` for you and shows its progress.
 
-Other package managers update there, and the Updates page gives the command to copy: `winget upgrade --exact --id Rustyard.Rustyard`, `yay -Syu`, `nix profile upgrade rustyard`, or the new `.deb` or `.rpm`.
+The `rustyard-cli` formula updates with `brew upgrade rustyardorg/tap/rustyard-cli`. Other package managers update there, and the Updates page gives the command to copy: `winget upgrade --exact --id Rustyard.Rustyard`, `yay -Syu`, `nix profile upgrade rustyard`, or the new `.deb` or `.rpm`.

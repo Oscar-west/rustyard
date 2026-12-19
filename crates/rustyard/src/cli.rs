@@ -12,6 +12,11 @@ use std::io::{IsTerminal, Write};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "https://github.com/rustyardorg/rustyard";
+const EDITION: self_update::Edition = if cfg!(feature = "gui") {
+    self_update::Edition::App
+} else {
+    self_update::Edition::Cli
+};
 
 #[derive(Parser)]
 #[command(name = "rustyard", version, about = "There's a Rust alternative for that.")]
@@ -125,15 +130,20 @@ pub enum SelfCommand {
     },
 }
 
+/// `rustyard self install`, also run by the setup program: what was done.
+pub(crate) fn install_self(paths: &Paths) -> Result<self_install::Installed> {
+    let Some(exe) = self_update::this_program() else {
+        bail!("cannot find where Rustyard is installed");
+    };
+    self_install::install(paths, VERSION, &exe)
+}
+
 /// Needs neither the registry nor the network.
 fn run_self(cmd: SelfCommand) -> Result<()> {
     let paths = Paths::detect()?;
     match cmd {
         SelfCommand::Install => {
-            let Some(exe) = self_update::this_program() else {
-                bail!("cannot find where Rustyard is installed");
-            };
-            let done = self_install::install(&paths, VERSION, &exe)?;
+            let done = install_self(&paths)?;
             for s in done.steps {
                 println!("{s}");
             }
@@ -325,7 +335,15 @@ fn update_self(ctx: &Ctx, yes: bool) -> Result<()> {
     let Some(exe) = self_update::this_program() else {
         bail!("cannot find where Rustyard is installed");
     };
-    self_update::update(release, ctx.host.platform, &exe, &ctx.paths, true, &mut progress)?;
+    self_update::update(
+        release,
+        EDITION,
+        ctx.host.platform,
+        &exe,
+        &ctx.paths,
+        true,
+        &mut progress,
+    )?;
     println!("Rustyard updated to {new}.");
     Ok(())
 }
@@ -495,12 +513,15 @@ pub fn run(cmd: Command) -> Result<()> {
             );
             let p: Vec<_> = a.meta.platforms.iter().map(|o| o.label()).collect();
             println!("  Platforms:  {}", if p.is_empty() { "–".into() } else { p.join(", ") });
+            if let Some(tested) = a.tested_summary() {
+                println!("  Tested:     {tested}");
+            }
             for alt in &a.manifest.alternatives_to {
                 println!(
                     "  Replaces:   {} ({}){}",
                     ctx.index.incumbent_name(alt.name()),
                     alt.relation().label().to_lowercase(),
-                    alt.notes().map(|n| format!(" – {n}")).unwrap_or_default()
+                    alt.notes_with_check().map(|n| format!(" – {n}")).unwrap_or_default()
                 );
             }
             let managers: Vec<String> = a

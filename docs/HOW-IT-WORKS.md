@@ -41,7 +41,7 @@ On Windows, windowed apps get a Start menu entry under "Rustyard Apps", and prog
 
 ## Security
 
-**What "verified" means.** A download is marked verified when it matches a checksum the project published, a SHA-256 pinned in the reviewed registry, or the digest GitHub recorded at upload. That shows the file is the one the project released; it does not show the software is safe. Unverified downloads are labelled as such before you approve them.
+**What "verified" means.** A download is marked verified when it matches a checksum the project published, a SHA-256 pinned in the reviewed registry, or the digest GitHub recorded at upload. That shows the file is the one the project released; it does not show the software is safe. Unverified downloads are labelled as such before you approve them. Each app's page on [rustyard.store](https://rustyard.store) shows, for every computer, the file Rustyard would install and how it is checked, before you run anything.
 
 - Downloads only over HTTPS from the sources in the reviewed registry; redirects to plain HTTP are refused.
 - Every download is checked, strongest evidence first, and the result is shown before and after installing:
@@ -65,6 +65,16 @@ On Windows, windowed apps get a Start menu entry under "Rustyard Apps", and prog
 - **Maintainers can pull a release or an application.** Pulled entries are listed in [`registry/security.toml`](../registry/security.toml) and published with the index within minutes. Rustyard refuses to install them and does not offer them as updates. If you already have one, the Installed page and `rustyard list`, `install`, `update` and `sync` say so and why. Rustyard never uninstalls anything on its own. Running copies see the change when they next check the registry: at start, and hourly while the window is open.
 
 Rustyard checks where software comes from, not what it does. Being open source, or written in Rust, does not make software safe.
+
+## Compatibility tests
+
+Rustyard checks that what it offers installs and starts. The [Compat workflow](../.github/workflows/compat.yml) runs on a machine of each of the six platforms (Windows, macOS and Linux, each on x86-64 and ARM64). On each one it installs every application due a test the way `rustyard install` would, into a folder of its own, from the same file and with the same checks, and starts each program it placed once with `--version` (then `--help`). A program counts as started unless the operating system could not load it (a missing library, the wrong CPU, a glibc too old), it crashed, or the shell found nothing to run. Any exit code counts, so a windowed app that says "no display" on a machine without a screen has started. This is a test that it starts, not that it works.
+
+An application is due a test on a platform when no test describes the release offered there now: each new release, or a file replaced under the same version, is tested again. Applications installed through a package manager or a system installer (MSI, setup `.exe`, PKG, DEB, RPM) are not tested. The Linux machines run Ubuntu 24.04 with the libraries a desktop has (GTK, WebKitGTK, Wayland, FUSE for AppImages).
+
+The results are published as `compat.json` on the `registry` release, and the Registry workflow puts those that describe the offered release in the index. The app shows "Tested on" or "Failed our test on" your platform, `rustyard info` and the website list the platforms, `apps/<id>.json` and the MCP servers carry each result under `tested`, and installing an application that failed on your platform says so before you approve it. A failed test is a label and nothing more: the application stays installable, and updates it gets automatically still happen.
+
+The machines that run the tests have no token, no secrets and no cache. They hand their results to a separate job, which keeps only reports for its own platform about applications that were due there.
 
 ## Replace, or install a copy
 
@@ -92,9 +102,9 @@ Finds programs you already have that a Rust application can replace. It looks fo
 
 Auto-update is per application and off unless you turn it on (the Installed page has a checkbox). Only updates that are a verified, portable download needing no administrator rights install on their own; installers, unverified downloads and package-manager installs still ask. Rustyard runs no background service, so automatic updates happen when the app starts and while it is open (it looks once an hour), or when a scheduler you set up runs `rustyard update --auto`.
 
-On Windows, `rustyard self install` (what `irm https://rustyard.store/install.ps1 | iex` runs) copies Rustyard to `%LOCALAPPDATA%\Programs\Rustyard` and adds a Start menu shortcut, an Installed apps entry and the folder on the user PATH, with no administrator rights. That copy updates itself in place like any downloaded copy. `rustyard self uninstall`, or Installed apps, removes all of it; `--apps` also removes the apps Rustyard installed.
+On Windows, `rustyard self install` (what `irm https://rustyard.store/install.ps1 | iex` runs) copies Rustyard to `%LOCALAPPDATA%\Programs\Rustyard` and adds a Start menu shortcut, an Installed apps entry and the folder on the user PATH, with no administrator rights. The Rustyard setup on the website (`rustyard-<tag>-<target>-setup.exe`) is the same program: under a file name with `setup` in it, it asks OK or Cancel, runs `self install` and opens the installed copy; `--silent` installs with no questions. That copy updates itself in place like any downloaded copy. `rustyard self uninstall`, or Installed apps, removes all of it; `--apps` also removes the apps Rustyard installed.
 
-Rustyard tells you when a new version is out, and **Update** replaces a downloaded copy with the one from [Releases](https://github.com/rustyardorg/rustyard/releases) after checking its checksum and that it starts. To have that happen without asking, turn on "Update Rustyard automatically" in Settings (off by default). Versions before 0.3.2 cannot do this, so download 0.3.2 or later yourself. A copy from the Homebrew cask is updated the same way with one click: Rustyard runs `brew upgrade --cask rustyardorg/tap/rustyard` and checks that the new version came. While it runs, the banner shows what Homebrew prints: its download progress as a bar, the current step, and the latest lines, with the whole log a click away. Homebrew needs an administrator password only when you may not change `Rustyard.app` or `/Applications`. The banner says so before you start, and macOS asks for the password in a dialog that hands it straight to `sudo`. Copies installed with WinGet, the AUR, a `.deb` or `.rpm`, Nix or Cargo are updated there instead, and the Updates page gives the command to copy where there is one.
+Rustyard tells you when a new version is out, and **Update** replaces a downloaded copy with the one from [Releases](https://github.com/rustyardorg/rustyard/releases) after checking its checksum and that it starts. To have that happen without asking, turn on "Update Rustyard automatically" in Settings (off by default). Versions before 0.3.2 cannot do this, so download 0.3.2 or later yourself. A copy from the Homebrew cask is updated the same way with one click: Rustyard runs `brew upgrade --cask rustyardorg/tap/rustyard` and checks that the new version came. While it runs, the banner shows what Homebrew prints: its download progress as a bar, the current step, and the latest lines, with the whole log a click away. Homebrew needs an administrator password only when you may not change `Rustyard.app` or `/Applications`. The banner says so before you start, and macOS asks for the password in a dialog that hands it straight to `sudo`. The command-line edition updates the same ways: a copy from `install.sh` replaces itself with the newest `rustyard-cli-*` download, and a copy from the `rustyard-cli` formula runs `brew upgrade rustyardorg/tap/rustyard-cli`. Copies installed with WinGet, the AUR, a `.deb` or `.rpm`, Nix or Cargo are updated there instead, and the Updates page gives the command to copy where there is one.
 
 An application Rustyard installed through a package manager shows up on the Updates page like any other, marked with the manager's name. **Update** asks that same manager for its newest version (`brew upgrade`, `winget upgrade`, `scoop update`, `flatpak update` and so on), never a download beside it. The new version shown comes from the project's releases, and the package manager can be a little behind. After it runs, Rustyard asks the manager which version it actually installed and records that, so an update the manager does not have yet says so and stays on the Updates page.
 
@@ -117,6 +127,15 @@ rustyard replace eza
 rustyard search grep --json      # also info and list: records for scripts and agents
 rustyard mcp                     # MCP server on stdin and stdout, for AI agents
 ```
+
+The app has every command. For a terminal, a server or a container there is also a command-line edition: the same `rustyard` built without the window, so it needs no GPU or display libraries. Each release has it as `rustyard-cli-v<version>-<target>.tar.gz` for macOS and Linux on x86-64 and ARM64. Install it with:
+
+```
+curl -fsSL https://rustyard.store/install.sh | sh     # macOS and Linux
+brew install rustyardorg/tap/rustyard-cli            # Homebrew, macOS and Linux
+```
+
+[`install.sh`](../site/install.sh) puts `rustyard` in `~/.local/bin`, where Rustyard also puts the programs it installs, checks the download against its published checksum and that it starts, and runs `rustyard path --add` when the folder is not on PATH yet. `RUSTYARD_VERSION=v1.2.3` picks a release and `RUSTYARD_NO_MODIFY_PATH=1` leaves shell profiles alone. Run with no command, the command-line edition prints its help. From source: `cargo install --git https://github.com/rustyardorg/rustyard --locked rustyard --no-default-features`.
 
 ### For AI agents
 
