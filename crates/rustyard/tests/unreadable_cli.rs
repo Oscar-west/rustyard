@@ -295,7 +295,7 @@ fn an_unattended_update_leaves_a_package_managers_app_to_the_user() {
     assert_eq!(home.read("receipts/eza.toml"), before);
 }
 
-/// The app and its receipt are gone, so the command worked, and it says what
+/// The app and its receipt are gone, so an uninstall worked, and it says what
 /// it could not clean up. The next start does that once the script is free.
 #[test]
 fn an_uninstall_that_cannot_change_the_script_works_and_says_what_is_left() {
@@ -311,21 +311,25 @@ fn an_uninstall_that_cannot_change_the_script_works_and_says_what_is_left() {
         let out = home.run(args);
 
         let case = format!("{args:?}: {}", said(&out));
-        assert_eq!(out.status.code(), Some(0), "{case}");
+        let repaired_later = args[0] == "uninstall";
+        assert_eq!(out.status.code(), Some(if repaired_later { 0 } else { 1 }), "{case}");
         assert!(home.calls().contains(&"uninstall ripgrep".to_string()), "{case}");
         assert!(!home.0.join("receipts/ripgrep.toml").exists(), "{case}");
         assert!(stdout(&out).contains("old name may be left"), "{case}");
         assert!(stdout(&out).contains(&path(&script)), "{case}");
 
-        if args[0] == "uninstall" {
+        if repaired_later {
             assert!(stdout(&out).contains("open Rustyard again"), "{case}");
             std::fs::remove_dir_all(&script).unwrap();
             assert!(home.run(&["list"]).status.success());
             assert!(home.script().contains("eza-old-name"), "{}", home.script());
         } else {
-            // Rustyard itself is gone, so there is nothing to open again.
+            // Rustyard itself is gone, so nothing repairs it.
             assert!(!stdout(&out).contains("open Rustyard again"), "{case}");
             assert!(stdout(&out).contains("remove Rustyard's lines for eza"), "{case}");
+            assert!(stdout(&out).contains("Installed apps"), "Rustyard goes too: {case}");
+            let error = "error: some old names may be left; see above.";
+            assert_eq!(stderr(&out).trim(), error, "{case}");
         }
     }
 }
