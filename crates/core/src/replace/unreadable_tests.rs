@@ -593,15 +593,22 @@ fn only_a_rustyard_that_stays_is_to_be_opened_again() {
     synced(&paths, &eza);
     receipts::delete(&paths, "eza").unwrap();
     let why = Error::new("in use");
+    // One script on Windows, two elsewhere.
+    let scripts: Vec<String> = FAMILIES
+        .iter()
+        .map(|f| generated(&paths, *f))
+        .filter(|f| f.exists())
+        .map(|f| f.display().to_string())
+        .collect();
+    let by_hand = format!(
+        "remove Rustyard's lines for eza from {} yourself",
+        scripts.join(" and ")
+    );
 
     for stays in [true, false] {
         let (left, note) = left_note(&paths, &eza, &why, stays);
         assert!(left, "{note}");
         assert_eq!(note.contains("open Rustyard again"), stays, "{note}");
-        let by_hand = format!(
-            "remove Rustyard's lines for eza from {} yourself",
-            native(&paths).display()
-        );
         assert!(note.contains(&by_hand), "{note}");
     }
     fs::remove_dir_all(dir).ok();

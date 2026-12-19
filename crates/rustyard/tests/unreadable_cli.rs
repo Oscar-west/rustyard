@@ -366,7 +366,9 @@ fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
 
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert_eq!(home.calls(), ["uninstall eza", "uninstall ripgrep"], "{}", said(&out));
-    assert!(!script.exists(), "{}", said(&out));
+    for name in ["replace.sh", "replace.fish", "replace.ps1"] {
+        assert!(!home.0.join(name).exists(), "{name}: {}", said(&out));
+    }
     assert!(!stdout(&out).contains("old name may be left"), "{}", said(&out));
 }
 
