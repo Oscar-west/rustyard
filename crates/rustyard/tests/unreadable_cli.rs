@@ -322,8 +322,48 @@ fn an_uninstall_that_cannot_change_the_script_works_and_says_what_is_left() {
             std::fs::remove_dir_all(&script).unwrap();
             assert!(home.run(&["list"]).status.success());
             assert!(home.script().contains("eza-old-name"), "{}", home.script());
+        } else {
+            // Rustyard itself is gone, so there is nothing to open again.
+            assert!(!stdout(&out).contains("open Rustyard again"), "{case}");
+            assert!(stdout(&out).contains("remove Rustyard's lines for eza"), "{case}");
         }
     }
+}
+
+/// No later start repairs what it leaves, so the names go after the last app.
+/// Here the script is free only once that one, ripgrep, is uninstalled.
+#[test]
+fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
+    let home = Home::new("self-names-last", "cargo");
+    home.takeover("cargo");
+    home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+    let script = home.script_file();
+    std::fs::remove_file(&script).unwrap();
+    std::fs::create_dir(&script).unwrap();
+    std::fs::write(script.join("keep"), "").unwrap();
+    let stub = if cfg!(windows) {
+        "stubs/cargo.cmd"
+    } else {
+        "stubs/cargo"
+    };
+    let free = if cfg!(windows) {
+        "if \"%~2\"==\"ripgrep\" rmdir /s /q \"%~dp0..\\replace.ps1\"\r\nexit /b 0\r\n"
+    } else {
+        "if [ \"$2\" = ripgrep ]; then /bin/rm -r \"${0%/*}/../replace.sh\"; fi\nexit 0\n"
+    };
+    let rest = home.read(stub);
+    let rest = rest
+        .trim_end()
+        .strip_suffix("exit /b 0")
+        .or(rest.trim_end().strip_suffix("exit 0"));
+    home.write(stub, &format!("{}{free}", rest.unwrap()));
+
+    let out = home.run(&["self", "uninstall", "--apps"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(home.calls(), ["uninstall eza", "uninstall ripgrep"], "{}", said(&out));
+    assert!(!script.exists(), "{}", said(&out));
+    assert!(!stdout(&out).contains("old name may be left"), "{}", said(&out));
 }
 
 /// A script that still opens eza for `ls`, after eza's receipt went away.

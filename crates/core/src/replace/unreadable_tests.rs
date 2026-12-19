@@ -549,6 +549,81 @@ fn a_script_that_cannot_be_changed_is_named_and_stops_no_other() {
     }
 }
 
+/// The one line in a profile loads the names of every app, so nobody may be
+/// told to remove it while a script is left.
+#[test]
+fn a_note_on_a_profile_alone_says_no_name_is_left() {
+    for others in [true, false] {
+        let (dir, paths) = paths_in("note-profile");
+        let eza = receipt("eza", "ls", Mode::Redirect);
+        let bat = receipt("bat", "cat", Mode::Retire);
+        if others {
+            receipts::save(&paths, &bat).unwrap();
+        }
+        let profile = dir.join(".bashrc");
+        let profiles = [Profile {
+            family: Family::Sh,
+            file: profile.clone(),
+        }];
+        let both = [eza.replaces.clone(), takeovers(&paths)].concat();
+        write(&paths, &both, &profiles).unwrap();
+        let mut latin1 = fs::read(&profile).unwrap();
+        latin1.extend_from_slice(b"# bl\xe5b\xe6r\n");
+        fs::write(&profile, &latin1).unwrap();
+        let why = write(&paths, &takeovers(&paths), &profiles).expect_err("the profile is not UTF-8");
+
+        let note = left_note(&paths, &eza, &why);
+
+        let case = format!("others: {others}: {note}");
+        assert!(note.contains("No old name of eza is left"), "{case}");
+        assert!(note.contains(&profile.display().to_string()), "{case}");
+        assert!(!note.contains("An old name may be left"), "{case}");
+        assert!(!note.contains("lines for eza"), "{case}");
+        assert_eq!(note.contains("remove Rustyard's line from it"), !others, "{case}");
+        fs::remove_dir_all(dir).ok();
+    }
+}
+
+/// `apply` puts the receipts back and writes again, which must leave a
+/// profile that Rustyard was not in as it was, line endings and all.
+#[test]
+fn a_profile_gets_no_line_for_a_script_that_failed() {
+    for family in FAMILIES {
+        for own in ["", "# mine", "# mine\n", "# mine\r\n# more"] {
+            let (dir, paths) = paths_in("no-line");
+            block(&paths, family);
+            let file = dir.join("profile");
+            fs::write(&file, own).unwrap();
+            let profiles = [Profile {
+                family,
+                file: file.clone(),
+            }];
+            for names in [&[takeover("ls", Mode::Redirect)][..], &[]] {
+                write(&paths, names, &profiles).expect_err("the script is blocked");
+                let now = fs::read_to_string(&file).unwrap();
+                assert_eq!(now, own, "{family:?}, {} names", names.len());
+            }
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+}
+
+/// The temp file is nothing the user knows or can free.
+#[test]
+fn a_script_whose_temp_file_fails_is_still_the_one_named() {
+    let (dir, paths) = paths_in("names-script");
+    let r = receipt("eza", "ls", Mode::Redirect);
+    synced(&paths, &r);
+    let script = native(&paths);
+    let tmp = script.with_extension(format!("tmp{}", std::process::id()));
+    fs::create_dir(&tmp).unwrap();
+
+    let err = sync(&paths).unwrap_err().to_string();
+
+    assert!(err.contains(&script.display().to_string()), "{err}");
+    fs::remove_dir_all(dir).ok();
+}
+
 /// Unlike after an uninstall, nothing is gone yet when these fail.
 #[test]
 fn apply_and_restore_still_fail_when_the_script_cannot_be_changed() {
