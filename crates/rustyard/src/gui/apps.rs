@@ -76,6 +76,11 @@ fn fit_line(s: &str, room: f32) -> String {
     clip(s, n)
 }
 
+/// The line of a card on the programs `old` it is for, and its text size.
+fn for_line(old: &str, room: f32) -> (String, f32) {
+    (fit_line(&format!("for {old}."), room), HEADING_SIZE)
+}
+
 /// How strongly a card's pixel top shows: five steps by how much of the
 /// app's code is Rust, as on the website.
 fn rust_shade(percent: u8) -> f32 {
@@ -232,8 +237,12 @@ impl Rustyard {
         };
         let mut what = column![heading(clip(&app.manifest.name, big), false)];
         if !old.is_empty() {
-            let what_for = heading(fit_line(&format!("for {old}."), line - FIT_WIDTH), true);
-            what = what.push(row![what_for, fit_box(rel)].spacing(8).align_y(Alignment::Center));
+            let (what_for, size) = for_line(&old, line - FIT_WIDTH);
+            what = what.push(
+                row![heading(what_for, true).size(size), fit_box(rel)]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            );
         }
         let theme = self.theme();
         let mut meta = row![
@@ -1779,6 +1788,89 @@ mod tests {
         load_fonts();
         let room = 315.0 - 44.0 - FIT_WIDTH;
         assert_eq!(fit_line("for Elasticsearch.", room), "for Elasticsearch.");
+    }
+
+    /// A card's line at the size the window opens with.
+    fn default_line() -> f32 {
+        let dir = std::env::temp_dir().join(format!("rustyard-gui-cards-{}", std::process::id()));
+        let mut app = Rustyard::boot_in(Paths::under(dir)).0;
+        app.width = chrome::settings().size.width;
+        app.columns().1 - 44.0
+    }
+
+    #[test]
+    fn the_first_program_is_whole_on_a_card_when_its_line_holds_it() {
+        load_fonts();
+        let line = default_line();
+        let index = Index::parse(registry::bundled().as_bytes()).unwrap();
+        let known = index.incumbents.iter().map(|i| i.name.as_str());
+        let mut cut = Vec::new();
+        let mut checked = 0;
+        for name in known.chain(["PowerPoint", "Docker Desktop", "Microsoft Word", "TeamViewer"]) {
+            let lead = format!("for {name}");
+            for old in [name.to_string(), format!("{name}, Something Else, Another")] {
+                let more = if old == name { "" } else { "…" };
+                if heading_width(&format!("{lead}{more}")) > line {
+                    continue;
+                }
+                checked += 1;
+                let (shown, size) = for_line(&old, line - FIT_WIDTH);
+                if !shown.starts_with(&lead) {
+                    cut.push(format!("{shown} at {size}"));
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
+        assert!(cut.is_empty(), "{} of {checked} are cut: {cut:#?}", cut.len());
+    }
+
+    #[test]
+    fn a_for_line_is_only_as_small_as_it_must_be() {
+        load_fonts();
+        let room = default_line() - FIT_WIDTH;
+        assert_eq!(for_line("Vim", room), ("for Vim.".into(), HEADING_SIZE));
+        assert_eq!(for_line("pip, Poetry", room), ("for pip, Poetry.".into(), HEADING_SIZE));
+        // Without its full stop it fits at full size.
+        assert_eq!(for_line("PowerPoint", room), ("for PowerPoint".into(), HEADING_SIZE));
+        // The programs after the first may be cut instead.
+        let (shown, size) = for_line("grep, The Silver Searcher, ack", room);
+        assert!(shown.starts_with("for grep, The") && shown.ends_with('…'), "{shown}");
+        assert_eq!(size, HEADING_SIZE);
+        let (shown, size) = for_line("Docker Desktop", room);
+        assert!(shown.starts_with("for Docker Desktop"), "{shown}");
+        assert!((14.0..HEADING_SIZE).contains(&size), "{size}");
+        // No line holds this one; as much as possible shows.
+        let (shown, size) = for_line("Adobe Substance 3D Designer", room);
+        assert!(
+            shown.starts_with("for Adobe Substance") && shown.ends_with('…'),
+            "{shown}"
+        );
+        assert_eq!(size, 14.0);
+    }
+
+    /// Lays a card's line out as it is drawn: nothing may leave the card.
+    #[test]
+    fn a_for_line_and_its_box_stay_on_the_card() {
+        use iced::advanced::{layout, renderer::Headless, widget::Tree};
+        load_fonts();
+        let renderer = <iced::Renderer as Headless>::new(style::UI, 16.0.into(), Some("tiny-skia"));
+        let renderer = iced::futures::executor::block_on(renderer).expect("a software renderer");
+        let line = default_line();
+        let index = Index::parse(registry::bundled().as_bytes()).unwrap();
+        for name in index.incumbents.iter().map(|i| i.name.as_str()) {
+            for rel in [Relation::Direct, Relation::Partial] {
+                let (shown, size) = for_line(name, line - FIT_WIDTH);
+                let drawn = text(shown.clone())
+                    .size(size)
+                    .font(style::SEMIBOLD)
+                    .wrapping(text::Wrapping::None);
+                let mut row: Element<'_, Message> = row![drawn, fit_box(rel)].spacing(8).into();
+                let mut tree = Tree::new(&row);
+                let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(1000.0, 100.0));
+                let width = row.as_widget_mut().layout(&mut tree, &renderer, &limits).size().width;
+                assert!(width <= line, "{shown} at {size} is {width} wide on {line}");
+            }
+        }
     }
 
     #[test]
