@@ -793,20 +793,33 @@ fn the_end_of_an_uninstall_of_everything_tells_of_an_unreadable_profile_only_aft
     let file = dir.join("profile");
     fs::create_dir(&file).unwrap();
     let why = edit_profile(&file, None).unwrap_err().to_string();
-    let first = [format!(
-        "No old name of eza is left, but a file could not be changed: {why}."
-    )];
+    let name = file.display().to_string();
     let profiles = [Profile { family, file }];
+    // Another program may have blocked the file in another way by now, and one
+    // profile's name can be the start of another's.
+    for (first, tried) in [
+        (None, false),
+        (Some(why.clone()), true),
+        (Some(format!("could not write {name}: Access is denied.")), true),
+        (
+            Some(format!("{name} is not UTF-8 text, so Rustyard left it alone")),
+            true,
+        ),
+        (Some(format!("could not write {name}.ps1: Access is denied.")), false),
+    ] {
+        let first: Vec<String> = first
+            .map(|why| format!("No old name of eza is left, but a file could not be changed: {why}."))
+            .into_iter()
+            .collect();
 
-    let never_replaced = clear_lines_in(&paths, &[], &[], &profiles);
-    let replaced = clear_lines_in(&paths, &first, &[], &profiles);
+        let notes = clear_lines_in(&paths, &first, &[], &profiles);
 
-    assert!(never_replaced.is_empty(), "{never_replaced:?}");
-    assert_eq!(replaced.len(), 1, "{replaced:?}");
-    assert!(
-        replaced[0].contains("may be left") && replaced[0].contains(&why),
-        "{replaced:?}"
-    );
+        assert_eq!(notes.len(), usize::from(tried), "{first:?}: {notes:?}");
+        assert!(
+            notes.iter().all(|n| n.contains("may be left") && n.contains(&why)),
+            "{notes:?}"
+        );
+    }
     fs::remove_dir_all(dir).ok();
 }
 
