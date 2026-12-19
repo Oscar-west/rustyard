@@ -108,8 +108,8 @@ mod com {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
-        STGM_READ,
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
+        CoUninitialize, IPersistFile, STGM_READ,
     };
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     use windows::core::{Interface, PCWSTR};
@@ -118,9 +118,22 @@ mod com {
         s.as_ref().encode_wide().chain([0]).collect()
     }
 
+    /// Keeps COM running until Rustyard ends. Otherwise it stops with the last
+    /// helper thread below, and a helper that starts meanwhile can get
+    /// CO_E_SERVER_STOPPING inside Explorer's code, which aborts the process.
+    fn keep_com_running() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: needs no COM setup on this thread and leaves it without
+            // any. Best effort: on failure COM stops and starts as before.
+            let _ = unsafe { CoIncrementMTAUsage() };
+        });
+    }
+
     /// Run `f` on a thread of its own, so COM's per-thread setup never
     /// meets the one the window toolkit made.
     fn with_link<T: Send>(f: impl FnOnce(&IShellLinkW) -> windows::core::Result<T> + Send) -> Result<T> {
+        keep_com_running();
         std::thread::scope(|s| {
             s.spawn(|| {
                 // SAFETY: COM is initialised and released on this thread, and
