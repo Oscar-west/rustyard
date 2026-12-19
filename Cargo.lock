@@ -1243,6 +1243,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frizbee"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19435f276a44d90570cb403d22fbe4b20c80eabc134f718d6ec0ae888eb47edc"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3464,7 +3473,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustyard"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "clap",
  "iced",
@@ -3479,7 +3488,7 @@ dependencies = [
 
 [[package]]
 name = "rustyard-api"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "percent-encoding",
  "rustyard-core",
@@ -3505,11 +3514,12 @@ dependencies = [
 
 [[package]]
 name = "rustyard-core"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "base64",
  "dirs",
  "flate2",
+ "frizbee",
  "image",
  "libc",
  "lzma-rust2",
@@ -3525,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "rustyard-site-web"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "js-sys",
  "rustyard-core",
