@@ -3492,28 +3492,16 @@ fn alternatives_page(
     layout(&title, &intro, &path, &body)
 }
 
-/// Apps, by id, that [`replacing_app`] shows without their logo, because its
-/// owner wants to be asked first.
-const NAME_ONLY: [&str; 2] = [
-    // OpenAI asks for permission to use its logos, the Codex one included:
-    // https://openai.com/brand/
-    "codex",
-    // Microsoft Edit. Microsoft's product icons need a licence:
-    // https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general
-    "edit",
-];
-
 /// An app under a program it replaces on /alternatives/: its small logo, if
 /// the site has it (see [`local_icons`]), and its name. They share an element
 /// with the comma before the next app, so that a line break cannot part them.
 fn replacing_app(app: &App, last: bool) -> String {
-    let icon = app.meta.icon.as_deref().filter(|u| u.starts_with("/icons/"));
-    let logo = match icon {
-        Some(url) if !NAME_ONLY.contains(&app.id()) => format!(
+    let logo = match app.meta.icon.as_deref().filter(|u| u.starts_with("/icons/")) {
+        Some(url) => format!(
             r#"<img src="{}" width="16" height="16" alt="" loading="lazy">"#,
             esc(url)
         ),
-        _ => String::new(),
+        None => String::new(),
     };
     let partly = if app.partial_rust() { " (partly Rust)" } else { "" };
     let comma = if last { "" } else { "," };
@@ -3917,28 +3905,6 @@ mod tests {
     }
 
     #[test]
-    fn name_only_apps_are_in_the_registry() {
-        // Not the bundled index, which can be older than the registry.
-        let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../registry/apps");
-        for id in NAME_ONLY {
-            assert!(apps.join(format!("{id}.toml")).is_file(), "{id} is not an app");
-        }
-    }
-
-    #[test]
-    fn name_only_apps_never_show_their_logo_beside_a_program() {
-        let mut index = Index::parse(bundled().as_bytes()).unwrap();
-        for id in NAME_ONLY {
-            let app = index.apps.iter_mut().find(|a| a.manifest.name == "RustDesk").unwrap();
-            app.manifest.id = id.into();
-            app.meta.icon = Some("/icons/x.png".into());
-            assert!(tile(app).starts_with("<img "), "{id} keeps its logo elsewhere");
-            let html = alternatives_index(&index);
-            assert_eq!(logo_before(&html, "teamviewer", "RustDesk"), "", "{id}");
-        }
-    }
-
-    #[test]
     fn several_replacing_apps_keep_their_order_and_their_own_logos() {
         let mut index = Index::parse(bundled().as_bytes()).unwrap();
         let program = index
@@ -3966,10 +3932,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(n, (app, ..))| {
-                let logo = match &app.meta.icon {
-                    Some(src) if !NAME_ONLY.contains(&app.id()) => small_logo(src),
-                    _ => String::new(),
-                };
+                let logo = app.meta.icon.as_deref().map(small_logo).unwrap_or_default();
                 let partly = if app.partial_rust() { " (partly Rust)" } else { "" };
                 let comma = if n + 1 < apps.len() { "," } else { "" };
                 (logo, format!("{}{partly}{comma}", esc(&app.manifest.name)))
