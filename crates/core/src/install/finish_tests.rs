@@ -129,3 +129,22 @@ fn a_failed_sync_does_not_fail_a_finished_update() {
     let note = done.note.expect("the old names were left behind, which must be said");
     assert!(note.contains("old names could not be moved"), "note: {note}");
 }
+
+#[test]
+fn an_install_over_a_torn_receipt_keeps_it_and_says_so() {
+    let (_home, paths) = paths_in("finish-torn");
+    fs::create_dir_all(&paths.receipts).unwrap();
+    fs::write(paths.receipts.join("tool.toml"), "").unwrap();
+    let fresh = Receipt {
+        replaces: Vec::new(),
+        ..receipt(&paths, "2.0.0", "new-tool")
+    };
+
+    let done = finish(&paths, fresh, &app()).unwrap();
+
+    let bad = paths.receipts.join("tool.toml.bad");
+    assert!(bad.exists(), "the torn receipt was written over without a copy");
+    let note = done.note.expect("keeping the old receipt must be said");
+    assert!(note.contains(&bad.display().to_string()), "note: {note}");
+    assert_eq!(receipts::load(&paths, "tool").unwrap().version, "2.0.0");
+}

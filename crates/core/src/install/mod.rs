@@ -384,19 +384,23 @@ pub fn execute(
 /// is saved the install worked; old names left behind are only a note.
 fn finish(paths: &Paths, mut receipt: Receipt, app: &App) -> Result<Installed> {
     let moved = crate::replace::refresh(&mut receipt, app);
-    receipts::save(paths, &receipt)?;
+    let kept = receipts::save(paths, &receipt)?;
     settle(paths, &receipt.id);
     let why = if moved {
         crate::replace::unreadable_note(paths).or_else(|| crate::replace::sync(paths).err().map(|e| e.to_string()))
     } else {
         None
     };
-    let note = why.map(|why| {
+    let name = &receipt.name;
+    let kept = kept.map(|bad| {
         format!(
-            "The old names could not be moved to the new version of {}. {why}",
-            receipt.name
+            "The old receipt of {name} could not be read, so it was kept as {}. \
+             If {name} took over old names before, choose them again.",
+            bad.display()
         )
     });
+    let why = why.map(|why| format!("The old names could not be moved to the new version of {name}. {why}"));
+    let note = [kept, why].into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
     Ok(Installed { receipt, note })
 }
 

@@ -75,14 +75,14 @@ fn current_registry_url<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<
     })
 }
 
-/// Copies `bytes` beside `config` as config.toml.bad, or .bad2, .bad3 and so
-/// on when that name holds something else: a kept file is never replaced.
-/// Returns the file that holds them, or the one that could not be used.
-fn keep(config: &Path, bytes: &[u8]) -> std::result::Result<PathBuf, (PathBuf, std::io::Error)> {
+/// Copies `bytes` beside `file`, a .toml file, as <name>.toml.bad, or .bad2,
+/// .bad3 and so on when that name holds something else: a kept file is never
+/// replaced. Returns the file that holds them, or the one that could not be used.
+pub(crate) fn keep(file: &Path, bytes: &[u8]) -> std::result::Result<PathBuf, (PathBuf, std::io::Error)> {
     use std::io::Write;
     let mut n = 1;
     loop {
-        let bad = config.with_extension(if n == 1 {
+        let bad = file.with_extension(if n == 1 {
             "toml.bad".to_string()
         } else {
             format!("toml.bad{n}")
