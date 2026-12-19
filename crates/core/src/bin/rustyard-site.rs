@@ -3371,6 +3371,8 @@ mod tests {
             name: "Some Program".into(),
             relation,
             notes: None,
+            compared_on: None,
+            checked: None,
         }];
         card(&index, &app)
     }
