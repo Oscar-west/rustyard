@@ -4459,7 +4459,7 @@ statement = "https://a.example/statement"
 
     #[test]
     fn the_front_page_has_the_yard_layout() {
-        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let index = index_with(&[ZIP, ARM_ZIP, SETUP, ARM_SETUP]);
         let html = home(&index);
         let n = index.apps.len();
         assert!(html.contains(&format!(
@@ -5015,9 +5015,26 @@ statement = "https://a.example/statement"
             assert!(!llms.contains("the setup from"), "{files:?}: {llms}");
             assert!(llms.contains(&format!("{SITE}/get/")), "{files:?}: {llms}");
         }
-        // It would fail on one of the two kinds of PC.
-        let llms = llms(&index_with(&[ZIP, ARM_ZIP, SETUP]));
-        assert!(!llms.contains("install.ps1"), "{llms}");
+        // Not on any page. With one setup it would fail on the other kind of
+        // PC, so only that setup's step on the Get page has it.
+        for (files, with_it) in [
+            (&[ZIP, ARM_ZIP][..], &[][..]),
+            (&[ZIP, ARM_ZIP, SETUP], &["get/"]),
+            (&[ZIP, ARM_ZIP, SETUP, ARM_SETUP], &["", "get/"]),
+        ] {
+            let index = index_with(files);
+            let found: Vec<String> = pages(&index, &Faces::default())
+                .into_iter()
+                .filter(|(_, html)| html.contains("install.ps1"))
+                .map(|(path, _)| path)
+                .collect();
+            assert_eq!(found, with_it, "{files:?}");
+            assert_eq!(llms(&index).contains("install.ps1"), files.len() == 4, "{files:?}");
+            // The front page still has the download and the other commands.
+            let home = home(&index);
+            assert!(home.contains(r#"<a class="button big windows""#), "{files:?}");
+            assert!(home.contains(r#"<p class="cmd macos">"#), "{files:?}");
+        }
     }
 
     #[test]
