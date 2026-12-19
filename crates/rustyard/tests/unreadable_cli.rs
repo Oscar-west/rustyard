@@ -365,37 +365,73 @@ fn registry_with_a_cargo_package() -> String {
     .to_string()
 }
 
+/// `replace eza --yes` where eza is not installed, with these receipts
+/// damaged. Also returns whether it was installed, and what to print if a
+/// check fails.
+fn replace_eza(damaged: &[&str]) -> (Home, Output, bool, String) {
+    let home = Home::new("replace-install", "cargo");
+    home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_cargo_package());
+    home.add_stub("ls");
+    for file in damaged {
+        home.write(&format!("receipts/{file}"), GARBAGE);
+    }
+
+    let out = home.run(&["replace", "eza", "--yes"]);
+
+    let calls = home.calls();
+    let installed = calls.iter().any(|c| c.starts_with("install --locked"));
+    let case = format!("damaged: {damaged:?}\n{}\ncalls: {calls:?}", said(&out));
+    (home, out, installed, case)
+}
+
 /// Replacing would fail after the install, so nothing may be installed first.
 #[test]
 fn replace_beside_an_unreadable_receipt_installs_nothing() {
-    for damaged in [false, true] {
-        let home = Home::new("replace-install", "cargo");
-        home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
-        std::fs::create_dir_all(home.0.join("cache")).unwrap();
-        home.write("cache/index.json", &registry_with_a_cargo_package());
-        home.add_stub("ls");
-        if damaged {
-            home.write("receipts/other.toml", GARBAGE);
-        }
+    for damaged in [&["other.toml"][..], &["eza.toml", "other.toml"]] {
+        let (home, out, installed, case) = replace_eza(damaged);
 
-        let out = home.run(&["replace", "eza", "--yes"]);
-
-        let case = format!("damaged: {damaged}\n{}\ncalls: {:?}", said(&out), home.calls());
-        let installed = home.calls().iter().any(|c| c.starts_with("install --locked"));
-        let receipt = home.0.join("receipts/eza.toml").exists();
-        if !damaged {
-            // The same command does install when every receipt reads.
-            assert_eq!(out.status.code(), Some(0), "{case}");
-            assert!(installed && receipt && home.script_file().exists(), "{case}");
-            assert!(stdout(&out).contains("Undo with"), "{case}");
-            continue;
-        }
         assert_ne!(out.status.code(), Some(0), "{case}");
         assert!(stderr(&out).contains("could not be read"), "{case}");
         assert!(stderr(&out).contains("other.toml"), "{case}");
         assert!(!installed, "it was installed first: {case}");
-        assert!(!receipt, "a receipt was written: {case}");
         assert!(!said(&out).contains("Undo with"), "{case}");
+        assert!(!home.script_file().exists(), "{case}");
+        // No receipt was written, and a damaged one is as it was.
+        let mut files: Vec<String> = std::fs::read_dir(home.0.join("receipts"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        assert_eq!(files, damaged, "{case}");
+        for file in damaged {
+            assert_eq!(home.read(&format!("receipts/{file}")), GARBAGE, "{case}");
+        }
+    }
+}
+
+/// The install writes the app's own receipt anew, so a damaged one there is
+/// no reason to refuse.
+#[test]
+fn replace_installs_over_the_apps_own_unreadable_receipt() {
+    for damaged in [&[][..], &["eza.toml"]] {
+        let (home, out, installed, case) = replace_eza(damaged);
+
+        assert_eq!(out.status.code(), Some(0), "{case}");
+        assert!(installed, "{case}");
+        assert!(stdout(&out).contains("Undo with"), "{case}");
+        let saved = home.read("receipts/eza.toml");
+        for line in ["id = \"eza\"", "command = \"ls\"", "program = \"eza\""] {
+            assert!(saved.contains(line), "{line} is missing: {saved}\n{case}");
+        }
+        let script = home.script();
+        assert!(script.contains("ls") && script.contains("eza"), "{script}\n{case}");
+        if damaged.is_empty() {
+            assert!(!home.0.join("receipts/eza.toml.bad").exists(), "{case}");
+        } else {
+            assert_eq!(home.read("receipts/eza.toml.bad"), GARBAGE, "{case}");
+        }
     }
 }
 
