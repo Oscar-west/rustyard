@@ -41,7 +41,7 @@ serde_json = "1"
 toml = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"], optional = true }
 sha2 = "0.11"
-dirs = "6"
+dirs = "7"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tar = { version = "0.4", default-features = false }
@@ -61,7 +61,7 @@ libc = "0.2"
 # Start menu shortcuts (IShellLink), the user PATH and the entry in Installed
 # apps (RegCreateKeyExW needs Win32_Security), and the hidden cmd that deletes
 # an uninstalled copy. Already in the tree through iced.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Environment",

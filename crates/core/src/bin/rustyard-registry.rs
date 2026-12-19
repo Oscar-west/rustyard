@@ -4,7 +4,7 @@
 //!       Offline checks: every manifest parses and validates, ids match file
 //!       names, no duplicate applications, incumbents are well-formed.
 //!
-//!   rustyard-registry build <registry-dir> <out.json> [previous.json] [--full] [--compat compat.json]
+//!   rustyard-registry build <registry-dir> <out.json> [previous.json] [--full] [--sample N] [--compat compat.json]
 //!       Everything `validate` does, plus for each application: confirm the
 //!       repository exists and is mainly Rust, fetch its metadata and newest
 //!       release that is not blocked, check that
@@ -12,7 +12,9 @@
 //!       write the compact index clients download.
 //!       Applications whose manifest is the same in `previous.json` are taken
 //!       from there, which saves GitHub's hourly request limit; `--full` looks
-//!       them all up. Every application looked up is compared with
+//!       them all up, and `--sample N` also looks up N applications spread
+//!       evenly over the registry, so a change to the lookup code meets real
+//!       releases without the cost of a full build. Every application looked up is compared with
 //!       `previous.json`: one whose repository was re-created or changed owner,
 //!       or whose release files were replaced, stays at its previous entry.
 //!       Those holds and other warnings go to `alerts.md` next to `out.json`.
@@ -45,9 +47,9 @@ use rustyard_core::platform::{Os, Platform};
 use rustyard_core::policy::{Policy, established, now_secs, rfc3339};
 use rustyard_core::registry::{self, App, Incumbent, Index, Meta, RustShare, SCHEMA, normalize};
 use rustyard_core::virustotal;
-use rustyard_core::{compat, github, net, self_update, version};
+use rustyard_core::{compat, funding, github, net, self_update, version};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -66,16 +68,16 @@ fn main() -> ExitCode {
             );
         }),
         ["build", dir, out, rest @ ..] => match build_options(rest) {
-            Some(o) => build(Path::new(dir), Path::new(out), o.previous, o.full, o.compat),
+            Some(o) => build(Path::new(dir), Path::new(out), &o),
             None => Err(vec![
-                "usage: build <dir> <out.json> [previous.json] [--full] [--compat compat.json]".into(),
+                "usage: build <dir> <out.json> [previous.json] [--full] [--sample N] [--compat compat.json]".into(),
             ]),
         },
         ["check", dir, ids @ ..] => check(Path::new(dir), ids),
         ["review", dir, out, files @ ..] => review_files(Path::new(dir), Path::new(out), files),
         ["partials", base, dir, ids @ ..] => partials(Path::new(base), Path::new(dir), ids, &rfc3339(now_secs())[..10]),
         _ => Err(vec![
-            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] [--compat compat.json] | check <dir> [<id>...] | review <dir> <out.md> <manifest.toml>... | partials <base-dir> <dir> [<id>...]"
+            "usage: rustyard-registry validate <dir> | build <dir> <out.json> [previous.json] [--full] [--sample N] [--compat compat.json] | check <dir> [<id>...] | review <dir> <out.md> <manifest.toml>... | partials <base-dir> <dir> [<id>...]"
                 .into(),
         ]),
     };
@@ -93,6 +95,7 @@ fn main() -> ExitCode {
 struct BuildOptions<'a> {
     previous: Option<&'a Path>,
     full: bool,
+    sample: usize,
     compat: Option<&'a Path>,
 }
 
@@ -100,12 +103,14 @@ fn build_options<'a>(args: &[&'a str]) -> Option<BuildOptions<'a>> {
     let mut o = BuildOptions {
         previous: None,
         full: false,
+        sample: 0,
         compat: None,
     };
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
         match arg {
             "--full" => o.full = true,
+            "--sample" => o.sample = args.next()?.parse().ok()?,
             "--compat" => o.compat = Some(Path::new(args.next()?)),
             flag if flag.starts_with("--") => return None,
             previous if o.previous.is_none() => o.previous = Some(Path::new(previous)),
@@ -273,6 +278,20 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
             .filter(|c| on_crates_io(c, owner, repo)),
     };
 
+    let (funding, funding_unknown) = match funding_links(owner, repo, &info.default_branch) {
+        Ok(links) => (links, false),
+        Err(e) => {
+            report.push(format!(
+                "donations: funding file not read, keeping the previous links: {e}"
+            ));
+            (Vec::new(), true)
+        }
+    };
+    if !funding.is_empty() {
+        let labels: Vec<&str> = funding.iter().map(|l| l.label.as_str()).collect();
+        report.push(format!("donations: {}", labels.join(", ")));
+    }
+
     let settled = established(info.stargazers_count, info.created_at.as_deref(), now_secs());
     report.push(if settled { "established" } else { "new project" }.into());
     let latest = github::latest_release(owner, repo).map_err(at)?;
@@ -318,10 +337,16 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
             created_at: info.created_at,
             new_project: !settled,
             attested: Vec::new(),
+            funding,
         },
         manifest: m,
     };
-    Ok(Some(Resolved { app, report, warn }))
+    Ok(Some(Resolved {
+        app,
+        report,
+        warn,
+        funding_unknown,
+    }))
 }
 
 /// The files of `release` that the index keeps, the systems they install on,
@@ -435,6 +460,8 @@ struct Resolved {
     report: Vec<String>,
     /// For a maintainer to look at.
     warn: Vec<String>,
+    /// The funding file could not be read, so `app.meta.funding` says nothing.
+    funding_unknown: bool,
 }
 
 #[derive(Debug, Default)]
@@ -706,7 +733,41 @@ fn with_repo_facts(prev: &App, fresh: &App) -> App {
     kept.meta.stars = fresh.meta.stars;
     kept.meta.created_at.clone_from(&fresh.meta.created_at);
     kept.meta.new_project = fresh.meta.new_project;
+    kept.meta.funding.clone_from(&fresh.meta.funding);
     kept
+}
+
+/// The donation links in the repository's funding file, else in the
+/// owner's `.github` repository, where GitHub also looks. An error when the
+/// answer is unknown, not when there is no file.
+fn funding_links(owner: &str, repo: &str, branch: &str) -> rustyard_core::Result<Vec<funding::Link>> {
+    let text = funding_text(
+        |repo, branch, path| github::raw_file(owner, repo, branch, path),
+        repo,
+        branch,
+    )?;
+    Ok(text.map(|t| funding::parse(&t)).unwrap_or_default())
+}
+
+/// The funding file `read` finds first. A file that could not be read may be
+/// the one that counts, so it stops the search rather than being skipped.
+fn funding_text(
+    read: impl Fn(&str, &str, &str) -> rustyard_core::Result<Option<String>>,
+    repo: &str,
+    branch: &str,
+) -> rustyard_core::Result<Option<String>> {
+    let first = |repo: &str, branch: &str| -> rustyard_core::Result<Option<String>> {
+        for path in funding::PATHS {
+            if let Some(text) = read(repo, branch, path)? {
+                return Ok(Some(text));
+            }
+        }
+        Ok(None)
+    };
+    match first(repo, branch)? {
+        None if repo != ".github" => first(".github", "HEAD"),
+        found => Ok(found),
+    }
 }
 
 /// A reused entry gets its New project label from what it already knows,
@@ -779,8 +840,13 @@ fn reconcile(
     alerts: &mut Alerts,
 ) -> Vec<App> {
     let mut apps = Vec::new();
-    for r in resolved {
+    for mut r in resolved {
         let id = r.app.manifest.id.clone();
+        if r.funding_unknown
+            && let Some(prev) = before.get(&id)
+        {
+            r.app.meta.funding.clone_from(&prev.meta.funding);
+        }
         for w in &r.warn {
             alerts.add(&id, format!("Warning: {w}"));
         }
@@ -839,13 +905,25 @@ fn reconcile(
     apps
 }
 
-fn build(
-    dir: &Path,
-    out: &Path,
-    previous: Option<&Path>,
-    full: bool,
-    compat: Option<&Path>,
-) -> Result<(), Vec<String>> {
+/// `n` application ids spread evenly over the registry, the same ones for
+/// the same registry.
+fn sample(manifests: &[Manifest], n: usize) -> BTreeSet<String> {
+    let mut ids: Vec<&str> = manifests.iter().map(|m| m.id.as_str()).collect();
+    ids.sort_unstable();
+    if n == 0 || ids.is_empty() {
+        return BTreeSet::new();
+    }
+    let step = (ids.len() / n).max(1);
+    ids.into_iter().step_by(step).take(n).map(str::to_string).collect()
+}
+
+fn build(dir: &Path, out: &Path, options: &BuildOptions) -> Result<(), Vec<String>> {
+    let BuildOptions {
+        previous,
+        full,
+        sample: sample_size,
+        compat,
+    } = *options;
     let (manifests, incumbents, policy) = validate(dir)?;
     let compat = match compat {
         Some(p) => {
@@ -868,7 +946,11 @@ fn build(
     let (mut apps, changed) = if full {
         (Vec::new(), manifests)
     } else {
-        reuse(manifests, previous, &policy)
+        let sampled = sample(&manifests, sample_size);
+        let (fresh, rest): (Vec<_>, Vec<_>) = manifests.into_iter().partition(|m| sampled.contains(&m.id));
+        let (apps, mut changed) = reuse(rest, previous, &policy);
+        changed.extend(fresh);
+        (apps, changed)
     };
     println!("{} applications unchanged, {} to look up", apps.len(), changed.len());
     let mut alerts = Alerts::default();
@@ -1446,6 +1528,7 @@ mod tests {
             app,
             report: vec![],
             warn: vec![],
+            funding_unknown: false,
         }
     }
 
@@ -1594,6 +1677,7 @@ mod tests {
         fresh.meta.new_project = true;
         fresh.meta.stars = 3;
         fresh.meta.created_at = Some("2026-12-01T00:00:00Z".into());
+        fresh.meta.funding = funding::parse("liberapay: tool\n");
         let kept = reconcile(
             vec![resolved(fresh)],
             &before,
@@ -1604,6 +1688,53 @@ mod tests {
         assert!(kept[0].meta.new_project);
         assert_eq!(kept[0].meta.stars, 3);
         assert_eq!(kept[0].meta.created_at.as_deref(), Some("2026-12-01T00:00:00Z"));
+        assert_eq!(kept[0].meta.funding[0].url, "https://liberapay.com/tool");
+    }
+
+    #[test]
+    fn unread_funding_keeps_the_previous_links() {
+        let mut prev = app("v1", Some(1), Some(9), &[]);
+        prev.meta.funding = funding::parse("liberapay: tool\n");
+        let before = BTreeMap::from([("tool".to_string(), prev)]);
+        let mut unread = resolved(app("v2", Some(1), Some(9), &[]));
+        unread.funding_unknown = true;
+        let kept = reconcile(vec![unread], &before, &Policy::default(), &mut Alerts::default());
+        assert_eq!(kept[0].meta.latest_version.as_deref(), Some("v2"));
+        assert_eq!(kept[0].meta.funding[0].url, "https://liberapay.com/tool");
+
+        let gone = reconcile(
+            vec![resolved(app("v2", Some(1), Some(9), &[]))],
+            &before,
+            &Policy::default(),
+            &mut Alerts::default(),
+        );
+        assert!(gone[0].meta.funding.is_empty());
+    }
+
+    #[test]
+    fn a_funding_file_that_cannot_be_read_is_not_taken_for_none() {
+        use std::cell::RefCell;
+        let asked = RefCell::new(Vec::new());
+        let read = |status: &'static str| {
+            let asked = &asked;
+            move |repo: &str, _: &str, path: &str| -> rustyard_core::Result<Option<String>> {
+                asked.borrow_mut().push(format!("{repo}/{path}"));
+                match (repo, status) {
+                    (".github", _) => Ok(Some("github: org\n".into())),
+                    (_, "404") => Ok(None),
+                    _ => Err(rustyard_core::Error::new("HTTP 429")),
+                }
+            }
+        };
+        assert!(funding_text(read("429"), "tool", "main").is_err());
+        assert_eq!(*asked.borrow(), ["tool/.github/FUNDING.yml"]);
+
+        asked.borrow_mut().clear();
+        assert_eq!(
+            funding_text(read("404"), "tool", "main").unwrap().as_deref(),
+            Some("github: org\n")
+        );
+        assert_eq!(asked.borrow().len(), funding::PATHS.len() + 1);
     }
 
     #[test]
@@ -1719,11 +1850,34 @@ mod tests {
     }
 
     #[test]
-    fn build_takes_previous_full_and_compat_in_any_order() {
-        let o = build_options(&["prev.json", "--compat", "compat.json", "--full"]).unwrap();
+    fn a_sample_is_spread_over_the_registry_and_the_same_each_time() {
+        let manifests: Vec<Manifest> = Index::parse(bundled().as_bytes())
+            .unwrap()
+            .apps
+            .into_iter()
+            .map(|a| a.manifest)
+            .collect();
+        let picked = sample(&manifests, 10);
+        assert_eq!(picked.len(), 10);
+        assert_eq!(picked, sample(&manifests, 10));
+        let mut ids: Vec<&str> = manifests.iter().map(|m| m.id.as_str()).collect();
+        ids.sort_unstable();
+        let last = ids.iter().rposition(|id| picked.contains(*id)).unwrap();
+        assert!(last >= ids.len() * 8 / 10, "the sample reaches the end of the alphabet");
+        assert!(sample(&manifests, 0).is_empty());
+        assert_eq!(sample(&manifests, 10_000).len(), manifests.len());
+    }
+
+    #[test]
+    fn build_takes_previous_full_sample_and_compat_in_any_order() {
+        let o = build_options(&["prev.json", "--compat", "compat.json", "--full", "--sample", "40"]).unwrap();
         assert_eq!(o.previous, Some(Path::new("prev.json")));
         assert_eq!(o.compat, Some(Path::new("compat.json")));
         assert!(o.full);
+        assert_eq!(o.sample, 40);
+        assert_eq!(build_options(&[]).unwrap().sample, 0);
+        assert!(build_options(&["--sample"]).is_none());
+        assert!(build_options(&["--sample", "many"]).is_none());
         assert!(build_options(&["--compat"]).is_none());
         assert!(build_options(&["a.json", "b.json"]).is_none());
         assert!(build_options(&["--fast"]).is_none());

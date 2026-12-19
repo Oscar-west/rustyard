@@ -24,11 +24,45 @@ concurrency:
 # gap between jobs gives GitHub time to list it, and a failed deploy can be
 # re-run on its own.
 jobs:
-  build:
+  # GitHub lists a repository's stargazers only to its admins and
+  # collaborators, so no workflow token can read when each star was given.
+  # The registry release keeps stars.txt, one time a line, oldest first. Each
+  # run adds a line per new star at the time it sees it, and drops the newest
+  # lines when stars are taken back.
+  stars:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Add new stars to the star history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release download registry -p stars.txt -O stars.txt; then
+            echo "::warning::The registry release has no stars.txt, so the star history is not updated"
+            exit 0
+          fi
+          count=$(gh api "repos/$GH_REPO" --jq .stargazers_count)
+          have=$(wc -l < stars.txt)
+          if [ "$count" -gt "$have" ]; then
+            now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            for _ in $(seq "$have" $((count - 1))); do echo "$now"; done >> stars.txt
+          elif [ "$count" -lt "$have" ]; then
+            head -n "$count" stars.txt > kept.txt
+            mv kept.txt stars.txt
+          else
+            exit 0
+          fi
+          gh release upload registry stars.txt --clobber
+
+  build:
+    needs: stars
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -50,15 +84,15 @@ jobs:
             sleep 10
           done
           RUSTYARD_STARS=$(gh api "repos/$GITHUB_REPOSITORY" --jq .stargazers_count || true)
-          gh api --paginate -H "Accept: application/vnd.github.star+json" \
-            "repos/$GITHUB_REPOSITORY/stargazers?per_page=100" --jq '.[].starred_at' > stars.txt || : > stars.txt
+          gh release download registry -p stars.txt -O stars.txt --clobber || : > stars.txt
+          [ -s stars.txt ] || echo "::warning::No star times, so the star chart is left out"
           RUSTYARD_STAR_TIMES=$PWD/stars.txt
           gh api --paginate "repos/$GITHUB_REPOSITORY/contributors?per_page=100" \
             --jq '.[] | select(.type == "User") | .login' > contributors.txt || : > contributors.txt
           RUSTYARD_CONTRIBUTORS=$PWD/contributors.txt
           export RUSTYARD_STARS RUSTYARD_STAR_TIMES RUSTYARD_CONTRIBUTORS
           cargo run -q -p rustyard-core --features site --bin rustyard-site -- index.json _site target/site-web
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
 
@@ -73,4 +107,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

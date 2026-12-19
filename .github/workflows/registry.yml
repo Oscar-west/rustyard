@@ -39,7 +39,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # On a pull request HEAD is the merge commit; HEAD^1 is the base.
@@ -64,9 +64,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           changed=$(git diff --name-only --diff-filter=AMR HEAD^1 HEAD)
+          # Looking up every application costs over 500 of the token's 1,000
+          # requests an hour, so a few pushes would use them all up. A change
+          # to the lookup code is tried on a sample of real applications
+          # instead; the rest come from the published index.
           if grep '^crates/core/' <<<"$changed" | grep -qv '^crates/core/src/bin/rustyard-site\.rs$'; then
-            echo "crates/core changed: resolving every application."
-            cargo run -q -p rustyard-core --bin rustyard-registry -- build registry index.json
+            echo "crates/core changed: looking up 40 applications and the changed manifests."
+            gh release download registry -p index.json -O previous.json || rm -f previous.json
+            cargo run -q -p rustyard-core --bin rustyard-registry -- build registry index.json \
+              $(ls previous.json 2>/dev/null) --sample 40
             exit
           fi
           mapfile -t ids < <(sed -n 's#^registry/apps/\([^/]*\)\.toml$#\1#p' <<<"$changed")
@@ -91,7 +97,7 @@ jobs:
           if [ -f alerts.md ]; then
             { echo "## Applications a maintainer must check"; echo; cat alerts.md; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
           name: index
@@ -110,10 +116,10 @@ jobs:
       attestations: write
       issues: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: index
       # GitHub serves release assets uncompressed, so current clients fetch
@@ -122,7 +128,7 @@ jobs:
       - name: Compress the index
         run: gzip -9 -n -k index.json
       - name: Attest provenance of the index
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             index.json

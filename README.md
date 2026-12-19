@@ -104,7 +104,11 @@ The catalog is open data. The [REST API](docs/API.md) and the JSON files on rust
 - An agent that notices an old tool in a project, finds what replaces it and offers to install it with `rustyard mcp`.
 - A Linux distribution or launcher that offers Rust software from the same catalog.
 
-Built something? [Tell us in an issue](https://github.com/rustyardorg/rustyard/issues/new) and we will link to it.
+The MCP server is listed on Glama:
+
+[![Rustyard MCP server on Glama](https://glama.ai/mcp/servers/rustyardorg/rustyard/badges/score.svg)](https://glama.ai/mcp/servers/rustyardorg/rustyard)
+
+Built something? [Share it in Show and tell](https://github.com/rustyardorg/rustyard/discussions/categories/show-and-tell) and we will link to it.
 
 ### Listed on Rustyard
 
@@ -151,11 +155,11 @@ The Rust logo in `crates/rustyard/assets/` is © the Rust Foundation, from [rust
 
 ## Star history
 
-<p align="center"><a href="https://www.star-history.com/?repos=rustyardorg%2Frustyard&type=date&legend=top-left">
+<p align="center"><a href="https://github.com/rustyardorg/rustyard/stargazers">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rustyardorg/rustyard&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rustyardorg/rustyard&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rustyardorg/rustyard&type=date&legend=top-left" width="700" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://rustyard.store/stars-dark.svg" />
+   <source media="(prefers-color-scheme: light)" srcset="https://rustyard.store/stars-light.svg" />
+   <img alt="Rustyard's GitHub stars over time" src="https://rustyard.store/stars-light.svg" width="700" />
  </picture>
 </a></p>
 
