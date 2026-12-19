@@ -334,7 +334,7 @@ fn an_uninstall_that_cannot_change_the_script_works_and_says_what_is_left() {
     }
 }
 
-/// No later start repairs what it leaves, so the names go after the last app.
+/// No later start repairs what it leaves, so it tries again after the last app.
 /// Here the script is free only once that one, ripgrep, is uninstalled.
 #[test]
 fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
