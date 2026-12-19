@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::column;
+use iced::widget::{Row, column};
 use pixels::Ink;
 use rustyard_core::compat::Outcome;
 
@@ -101,6 +101,12 @@ fn for_line(old: &str, room: f32) -> (String, f32) {
     (fit_line(&line, room), size)
 }
 
+/// How many cards fit across a page `page` wide, and how wide each is.
+fn columns(page: f32) -> (usize, f32) {
+    let cols = (((page + GAP) / (CARD_MIN + GAP)) as usize).clamp(1, 3);
+    (cols, (page - GAP * (cols - 1) as f32) / cols as f32)
+}
+
 /// How strongly a card's pixel top shows: five steps by how much of the
 /// app's code is Rust, as on the website.
 fn rust_shade(percent: u8) -> f32 {
@@ -139,6 +145,86 @@ fn fit_box<'a>(rel: Relation) -> Element<'a, Message> {
         .padding([0, 9])
         .center_y(26)
         .style(style::fit)
+        .into()
+}
+
+/// A heading of a card, on one line.
+fn card_heading<'a>(s: String, faint: bool) -> text::Text<'a> {
+    text(s)
+        .size(HEADING_SIZE)
+        .font(style::SEMIBOLD)
+        .line_height(HEADING_LINE)
+        .wrapping(text::Wrapping::None)
+        .style(move |t: &Theme| text::Style {
+            color: Some(if faint { style::faint(t) } else { style::heading(t) }),
+        })
+}
+
+/// The programs `old` a card is for and how closely it replaces them, on a
+/// `line` of that width.
+fn for_row<'a>(old: &str, rel: Relation, line: f32) -> Element<'a, Message> {
+    let (what_for, size) = for_line(old, line - FIT_WIDTH);
+    row![card_heading(what_for, true).size(size), fit_box(rel)]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// What a card `width` wide says: its `logo` and the marks on the app, the
+/// name, what it is for, the description and the `meta` row.
+fn card_body<'a>(
+    app: &'a App,
+    old: &str,
+    rel: Relation,
+    width: f32,
+    logo: Element<'a, Message>,
+    meta: Row<'a, Message>,
+) -> Element<'a, Message> {
+    let line = width - 44.0;
+    // About how many characters of the name fit.
+    let big = (line / 12.2) as usize;
+    let about = (3.0 * line / 8.2) as usize;
+
+    let mut marks = column![].spacing(6).align_x(Alignment::End);
+    if app.unofficial().is_some() {
+        marks = marks.push(pill("Unofficial", Tone::Warn));
+    }
+    if app.partial_rust() {
+        marks = marks.push(partly_rust(app));
+    }
+    if app.new_project() {
+        marks = marks.push(pill("New project", Tone::Warn));
+    }
+    let mut what = column![card_heading(clip(&app.manifest.name, big), false)];
+    if !old.is_empty() {
+        what = what.push(for_row(old, rel, line));
+    }
+    let body = column![
+        row![logo, Space::new().width(FILL), marks].align_y(Alignment::Start),
+        what,
+        container(muted(clip(app.description(), about)).size(14.5))
+            .height(FILL)
+            .clip(true),
+        soft_line(),
+        meta.height(30),
+    ]
+    .spacing(12);
+    container(body)
+        .padding(iced::Padding {
+            top: 34.0,
+            right: 22.0,
+            bottom: 18.0,
+            left: 22.0,
+        })
+        .height(FILL)
+        .into()
+}
+
+/// Two lines on what an app is, for a compact card.
+fn shop_about(app: &App) -> Element<'_, Message> {
+    container(muted(clip(app.description(), 72)).size(13).line_height(1.35))
+        .height(36)
+        .clip(true)
         .into()
 }
 
@@ -210,9 +296,7 @@ impl Rustyard {
 
     /// How many cards fit across the page, and how wide each is.
     pub(super) fn columns(&self) -> (usize, f32) {
-        let page = self.page_width();
-        let cols = (((page + GAP) / (CARD_MIN + GAP)) as usize).clamp(1, 3);
-        (cols, (page - GAP * (cols - 1) as f32) / cols as f32)
+        columns(self.page_width())
     }
 
     /// An app on Discover, as a card of the website's catalog: the pixel
@@ -230,40 +314,6 @@ impl Rustyard {
             let names: Vec<&str> = alts.iter().map(|a| self.index.incumbent_name(a.name())).collect();
             (names.join(", "), app.manifest.overall_relation())
         });
-        let line = width - 44.0;
-        // About how many characters of the name fit.
-        let big = (line / 12.2) as usize;
-        let about = (3.0 * line / 8.2) as usize;
-
-        let mut marks = column![].spacing(6).align_x(Alignment::End);
-        if app.unofficial().is_some() {
-            marks = marks.push(pill("Unofficial", Tone::Warn));
-        }
-        if app.partial_rust() {
-            marks = marks.push(partly_rust(app));
-        }
-        if app.new_project() {
-            marks = marks.push(pill("New project", Tone::Warn));
-        }
-        let heading = |s: String, faint: bool| {
-            text(s)
-                .size(HEADING_SIZE)
-                .font(style::SEMIBOLD)
-                .line_height(HEADING_LINE)
-                .wrapping(text::Wrapping::None)
-                .style(move |t: &Theme| text::Style {
-                    color: Some(if faint { style::faint(t) } else { style::heading(t) }),
-                })
-        };
-        let mut what = column![heading(clip(&app.manifest.name, big), false)];
-        if !old.is_empty() {
-            let (what_for, size) = for_line(&old, line - FIT_WIDTH);
-            what = what.push(
-                row![heading(what_for, true).size(size), fit_box(rel)]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-            );
-        }
         let theme = self.theme();
         let mut meta = row![
             rich_text![
@@ -278,46 +328,20 @@ impl Rustyard {
             meta = meta.push(muted(format!("{}% Rust", app.meta.rust_percent)).size(13.5));
         }
         meta = meta.push(Space::new().width(FILL)).push(self.action(app));
-        let body = column![
-            row![
-                self.framed(app.id(), &app.manifest.name, 46.0),
-                Space::new().width(FILL),
-                marks
-            ]
-            .align_y(Alignment::Start),
-            what,
-            container(muted(clip(app.description(), about)).size(14.5))
-                .height(FILL)
-                .clip(true),
-            soft_line(),
-            meta.height(30),
-        ]
-        .spacing(12);
+        let logo = self.framed(app.id(), &app.manifest.name, 46.0);
+        let body = card_body(app, &old, rel, width, logo, meta);
         let art = pixels::dissolve(Ink::Orange, seed(app.id()))
             .cell(6.0)
             .corner(style::CARD_RADIUS)
             .on_paper()
             .strength(rust_shade(app.meta.rust_percent));
-        button(
-            container(stack![
-                container(body)
-                    .padding(iced::Padding {
-                        top: 34.0,
-                        right: 22.0,
-                        bottom: 18.0,
-                        left: 22.0,
-                    })
-                    .height(FILL),
-                art,
-            ])
-            .clip(true),
-        )
-        .width(FILL)
-        .height(CARD_HEIGHT)
-        .padding(0)
-        .style(style::swap)
-        .on_press(Message::Open(app.id().to_string()))
-        .into()
+        button(container(stack![body, art]).clip(true))
+            .width(FILL)
+            .height(CARD_HEIGHT)
+            .padding(0)
+            .style(style::swap)
+            .on_press(Message::Open(app.id().to_string()))
+            .into()
     }
 
     pub(super) fn stars<'a>(&self, n: u64) -> Element<'a, Message> {
@@ -779,9 +803,7 @@ impl Rustyard {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            container(muted(clip(app.description(), 72)).size(13).line_height(1.35))
-                .height(36)
-                .clip(true),
+            shop_about(app),
             meta,
         ]
         .spacing(6)
@@ -1768,6 +1790,8 @@ fn donate(app: &App) -> Option<Element<'_, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::{Layout, layout, renderer::Headless, widget};
+    use iced::{Rectangle, Size};
 
     #[test]
     fn star_counts_on_an_app_page_are_grouped_by_thousands() {
@@ -1812,10 +1836,43 @@ mod tests {
 
     /// A card's line at the size the window opens with.
     fn default_line() -> f32 {
-        let dir = std::env::temp_dir().join(format!("rustyard-gui-cards-{}", std::process::id()));
-        let mut app = Rustyard::boot_in(Paths::under(dir)).0;
-        app.width = chrome::settings().size.width;
-        app.columns().1 - 44.0
+        columns(page_width(chrome::settings().size.width)).1 - 44.0
+    }
+
+    /// Draws without a window, in the app's own fonts.
+    fn software_renderer() -> iced::Renderer {
+        load_fonts();
+        let renderer = <iced::Renderer as Headless>::new(style::UI, 16.0.into(), Some("tiny-skia"));
+        iced::futures::executor::block_on(renderer).expect("a software renderer")
+    }
+
+    /// Collects the texts of a widget and where each is drawn.
+    struct Texts(Vec<(String, Rectangle)>);
+
+    impl widget::Operation for Texts {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn widget::Operation)) {
+            operate(self);
+        }
+
+        fn text(&mut self, _: Option<&widget::Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_string(), bounds));
+        }
+    }
+
+    /// Lays `element` out in at most `room`: its boxes and its texts.
+    fn lay_out(
+        mut element: Element<'_, Message>,
+        room: Size,
+        renderer: &iced::Renderer,
+    ) -> (layout::Node, Vec<(String, Rectangle)>) {
+        let mut tree = widget::Tree::new(&element);
+        let limits = layout::Limits::new(Size::ZERO, room);
+        let node = element.as_widget_mut().layout(&mut tree, renderer, &limits);
+        let mut texts = Texts(Vec::new());
+        element
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), renderer, &mut texts);
+        (node, texts.0)
     }
 
     #[test]
@@ -1868,27 +1925,22 @@ mod tests {
         assert_eq!(size, 14.0);
     }
 
-    /// Lays a card's line out as it is drawn: nothing may leave the card.
+    /// Lays a card's line out as it is drawn: the first program is whole when
+    /// the line holds it, and nothing may leave the card.
     #[test]
     fn a_for_line_and_its_box_stay_on_the_card() {
-        use iced::advanced::{layout, renderer::Headless, widget::Tree};
-        load_fonts();
-        let renderer = <iced::Renderer as Headless>::new(style::UI, 16.0.into(), Some("tiny-skia"));
-        let renderer = iced::futures::executor::block_on(renderer).expect("a software renderer");
+        let renderer = software_renderer();
         let line = default_line();
         let index = Index::parse(registry::bundled().as_bytes()).unwrap();
         for name in index.incumbents.iter().map(|i| i.name.as_str()) {
             for rel in [Relation::Direct, Relation::Partial] {
-                let (shown, size) = for_line(name, line - FIT_WIDTH);
-                let drawn = text(shown.clone())
-                    .size(size)
-                    .font(style::SEMIBOLD)
-                    .wrapping(text::Wrapping::None);
-                let mut row: Element<'_, Message> = row![drawn, fit_box(rel)].spacing(8).into();
-                let mut tree = Tree::new(&row);
-                let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(1000.0, 100.0));
-                let width = row.as_widget_mut().layout(&mut tree, &renderer, &limits).size().width;
-                assert!(width <= line, "{shown} at {size} is {width} wide on {line}");
+                let (row, texts) = lay_out(for_row(name, rel, line), Size::new(1000.0, 100.0), &renderer);
+                let (shown, width) = (&texts[0].0, row.size().width);
+                assert!(width <= line, "{shown} is {width} wide on {line}");
+                let lead = format!("for {name}");
+                if heading_width(&lead) <= line {
+                    assert!(shown.starts_with(&lead), "{name} is cut to {shown}");
+                }
             }
         }
     }
