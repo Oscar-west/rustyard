@@ -66,9 +66,8 @@ fn shell_of(name: &str) -> String {
 /// How `build` gets the star times, from its longer script.
 fn reads_stars() -> String {
     let code = shell_of("Build the pages");
-    let from = code
-        .find("gh release download registry -p stars.txt")
-        .expect("a download");
+    let count = code.find("RUSTYARD_STARS=").expect("the star count");
+    let from = count + code[count..].find('\n').expect("a line") + 1;
     let to = code.find("RUSTYARD_STAR_TIMES=").expect("the star times");
     code[from..to].to_string()
 }
@@ -179,36 +178,42 @@ fn no_failure_loses_the_star_history() {
         ("only the copy", &[("stars-copy.txt", &old)]),
         ("an empty stars.txt", &[("stars.txt", ""), ("stars-copy.txt", &old)]),
     ];
-    for (i, (start, files)) in starts.iter().enumerate() {
-        for count in [7, 3] {
-            for (outage, empty) in [(false, false), (false, true), (true, false)] {
-                for step in 0..=STEPS {
-                    let case = format!("{start}, {count} stars, step {step} fails, outage: {outage}, empty: {empty}");
-                    let release = Release::new(&format!("{i}"), files);
-                    let failure = Failure { step, outage, empty };
-                    // Step 0 is none, so an outage then is one from the start.
-                    let (worked, taken, _, said) = release.run(&update, count, failure);
-                    assert!(worked || (step > 0 || outage), "{case}: {said}");
+    let check = |tag: &str, start: &str, files: &[(&str, &str)], count: usize| {
+        for (outage, empty) in [(false, false), (false, true), (true, false)] {
+            for step in 0..=STEPS {
+                let case = format!("{start}, {count} stars, step {step} fails, outage: {outage}, empty: {empty}");
+                let release = Release::new(tag, files);
+                let failure = Failure { step, outage, empty };
+                // Step 0 is none, so an outage then is one from the start.
+                let (worked, taken, _, said) = release.run(&update, count, failure);
+                assert!(worked || step > 0 || outage, "{case}: {said}");
 
-                    let (_, _, stars, log) = release.run(&read, count, Failure::default());
-                    assert!(
-                        is_history(&stars, 5, count),
-                        "{case}: {said}\nbuild read {stars:?}: {log}"
-                    );
+                let (_, _, stars, log) = release.run(&read, count, Failure::default());
+                assert!(
+                    is_history(&stars, 5, count),
+                    "{case}: {said}\nbuild read {stars:?}: {log}"
+                );
 
-                    let (worked, _, _, again) = release.run(&update, count, Failure::default());
-                    assert!(worked, "{case}: {said}\nthe next run: {again}");
-                    let stars = std::fs::read_to_string(release.0.join("store/stars.txt")).unwrap_or_default();
-                    assert_eq!(stars.lines().count(), count, "{case}: {said}\nthe next run: {again}");
-                    assert!(is_history(&stars, 5, count), "{case}: {stars}");
-                    assert!(taken < STEPS, "{case}: raise STEPS");
-                    if step > taken {
-                        break;
-                    }
+                let (worked, _, _, again) = release.run(&update, count, Failure::default());
+                assert!(worked, "{case}: {said}\nthe next run: {again}");
+                let stars = std::fs::read_to_string(release.0.join("store/stars.txt")).unwrap_or_default();
+                assert_eq!(stars.lines().count(), count, "{case}: {said}\nthe next run: {again}");
+                assert!(is_history(&stars, 5, count), "{case}: {stars}");
+                assert!(taken < STEPS, "{case}: raise STEPS");
+                if step > taken {
+                    break;
                 }
             }
         }
-    }
+    };
+    std::thread::scope(|s| {
+        for (i, (start, files)) in starts.iter().enumerate() {
+            for count in [7, 3] {
+                let check = &check;
+                s.spawn(move || check(&format!("{i}-{count}"), start, files, count));
+            }
+        }
+    });
 }
 
 /// `build` reads the copy too when only the download of stars.txt fails.
