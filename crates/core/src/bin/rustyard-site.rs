@@ -4890,7 +4890,6 @@ statement = "https://a.example/statement"
 
     #[test]
     fn the_get_page_offers_the_windows_installer_the_site_serves() {
-        let index = Index::parse(bundled().as_bytes()).unwrap();
         let (name, script) = FILES.iter().find(|(n, _)| *n == "install.ps1").unwrap();
         assert_eq!(format!("{SITE}/{name}"), "https://rustyard.store/install.ps1");
         let script = std::str::from_utf8(script).unwrap();
@@ -4898,7 +4897,7 @@ statement = "https://a.example/statement"
         // Run through `irm | iex`: `exit` would close the user's window.
         assert!(script.contains(INSTALL_LINE) && script.contains("--silent"));
         assert!(!script.lines().any(|l| l.trim_start().starts_with("exit")));
-        let get = get_page(&index);
+        let get = get_page_with(&[ZIP, ARM_ZIP, SETUP, ARM_SETUP]);
         assert!(get.contains(&format!("<code>{}</code>", esc(INSTALL_LINE))), "{get}");
         assert!(!get.contains("inside it. If Windows"), "the zip is not the main way");
         assert!(get.contains("More info") && get.contains("Run anyway"), "{get}");
@@ -4932,9 +4931,16 @@ statement = "https://a.example/statement"
     const ZIP: &str = "rustyard-v9.0.0-x86_64-pc-windows-msvc.zip";
     const SETUP: &str = "rustyard-v9.0.0-x86_64-pc-windows-msvc-setup.exe";
     const SETUP_SHA256: &str = "rustyard-v9.0.0-x86_64-pc-windows-msvc-setup.exe.sha256";
+    const ARM_ZIP: &str = "rustyard-v9.0.0-aarch64-pc-windows-msvc.zip";
+    const ARM_SETUP: &str = "rustyard-v9.0.0-aarch64-pc-windows-msvc-setup.exe";
 
     /// The Get page when Rustyard's newest release has these files.
     fn get_page_with(names: &[&str]) -> String {
+        get_page(&index_with(names))
+    }
+
+    /// The bundled index when Rustyard's newest release has these files.
+    fn index_with(names: &[&str]) -> Index {
         let mut index = Index::parse(bundled().as_bytes()).unwrap();
         let assets = names
             .iter()
@@ -4949,7 +4955,7 @@ statement = "https://a.example/statement"
             version: "v9.0.0".into(),
             assets,
         });
-        get_page(&index)
+        index
     }
 
     fn windows_step(get: &str) -> &str {
@@ -4967,9 +4973,60 @@ statement = "https://a.example/statement"
         assert!(!get.contains(r#"class="hint center portable""#), "{get}");
         assert!(!get.contains("Rustyard setup"), "{get}");
         let step = windows_step(&get);
-        let command = format!("<code>{}</code>", esc(INSTALL_LINE));
-        for part in ["unpack", command.as_str(), "More info", "Run anyway"] {
+        for part in ["unpack", "More info", "Run anyway"] {
             assert!(step.contains(part), "no {part} in {step}");
+        }
+    }
+
+    #[test]
+    fn the_install_command_is_not_offered_without_the_setup_it_needs() {
+        for files in [&[][..], &[ZIP], &[ZIP, ARM_ZIP]] {
+            let index = index_with(files);
+            let (get, llms) = (get_page(&index), llms(&index));
+            assert!(!get.contains("install.ps1"), "{files:?}: {get}");
+            assert!(!llms.contains("install.ps1"), "{files:?}: {llms}");
+            assert!(!llms.contains("the setup from"), "{files:?}: {llms}");
+            assert!(llms.contains(&format!("{SITE}/get/")), "{files:?}: {llms}");
+        }
+        // It would fail on one of the two kinds of PC.
+        let llms = llms(&index_with(&[ZIP, ARM_ZIP, SETUP]));
+        assert!(!llms.contains("install.ps1"), "{llms}");
+    }
+
+    #[test]
+    fn each_windows_step_describes_the_file_of_its_button() {
+        let step = |get: &str, system: &str| -> String {
+            let start = format!(r#"<li data-os="windows"><strong>{system}:</strong>"#);
+            get.lines()
+                .find(|l| l.starts_with(&start))
+                .unwrap_or_else(|| panic!("no step for {system} in {get}"))
+                .to_string()
+        };
+        let (x64, arm) = ("Windows", "Windows on ARM");
+        for (files, with_setup, with_zip) in [
+            (&[ZIP, ARM_ZIP, SETUP], x64, arm),
+            (&[ZIP, ARM_ZIP, ARM_SETUP], arm, x64),
+        ] {
+            let get = get_page_with(files);
+            let setup = step(&get, with_setup);
+            assert!(setup.contains("downloaded Rustyard setup"), "{setup}");
+            assert!(setup.contains("install.ps1"), "{setup}");
+            let zip = step(&get, with_zip);
+            assert!(zip.contains("unpack the downloaded zip"), "{zip}");
+            assert!(!zip.contains("setup") && !zip.contains("install.ps1"), "{zip}");
+            // The zip is no extra choice where the button gives it already.
+            let portable = get.lines().find(|l| l.contains("Or get the portable zip")).unwrap();
+            assert!(portable.contains(&format!(">{with_setup}</a>")), "{portable}");
+            assert!(!portable.contains(&format!(">{with_zip}</a>")), "{portable}");
+        }
+        // No file for Windows on ARM: its button opens the release page.
+        let arm = step(&get_page_with(&[ZIP, SETUP]), arm);
+        assert!(!arm.contains("downloaded") && !arm.contains("install.ps1"), "{arm}");
+        // The same kind of file for both is one step.
+        for files in [&[ZIP, ARM_ZIP][..], &[ZIP, ARM_ZIP, SETUP, ARM_SETUP]] {
+            let get = get_page_with(files);
+            assert_eq!(get.matches(r#"<li data-os="windows">"#).count(), 1, "{get}");
+            step(&get, x64);
         }
     }
 
@@ -5414,7 +5471,7 @@ statement = "https://a.example/statement"
 
     #[test]
     fn llms_txt_describes_rustyard_itself() {
-        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let index = index_with(&[ZIP, ARM_ZIP, SETUP, ARM_SETUP]);
         let text = llms(&index);
         assert!(text.contains(&format!("Latest version: {}", rustyard_version(&index))));
         assert!(text.contains(REPLACES));
