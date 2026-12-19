@@ -596,6 +596,100 @@ fn uninstalling_every_app_says_only_what_still_holds_at_the_end() {
     assert!(!said(&out).contains("could not"), "{}", said(&out));
 }
 
+/// eza stays, as Homebrew is not on PATH, and its script is missing and cannot
+/// be written. That holds for bat and fd alike, so it is said once.
+#[test]
+fn uninstalling_every_app_tells_of_one_file_once() {
+    let home = Home::new("self-one-file", "cargo");
+    home.takeover("homebrew");
+    for id in ["bat", "fd"] {
+        home.write(&format!("receipts/{id}.toml"), &receipt(id, "cargo"));
+    }
+    std::fs::remove_file(home.script_file()).unwrap();
+    // Waits with bat until the test has blocked the script.
+    home.extend_stub(if cfg!(windows) {
+        ":w\r\nif \"%~2\"==\"bat\" if not exist \"%~dp0go\" goto w\r\n"
+    } else {
+        "while [ \"$2\" = bat ] && [ ! -e \"${0%/*}/go\" ]; do :; done\n"
+    });
+    let child = home
+        .command(&["self", "uninstall", "--apps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::create_dir(home.script_file().with_extension(format!("tmp{}", child.id()))).unwrap();
+    home.write("stubs/go", "");
+    let out = child.wait_with_output().unwrap();
+
+    assert_eq!(home.calls(), ["uninstall bat", "uninstall fd"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let notes = stdout(&out).matches("a file could not be changed").count();
+    assert_eq!(notes, 1, "{}", said(&out));
+}
+
+/// The whole program with a home and a .bashrc of its own. Elsewhere the tests
+/// set RUSTYARD_HOME, with which Rustyard looks at no profile, and Windows
+/// gives no program another documents folder.
+#[cfg(unix)]
+#[test]
+fn uninstalling_every_app_ends_with_the_profiles_also_with_a_closed_output() {
+    for (freed, closed) in [(false, false), (false, true), (true, true)] {
+        let home = Home::new("self-bashrc", "cargo");
+        home.takeover("cargo");
+        home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+        home.write("receipts/other.toml", GARBAGE);
+        let dirs = if cfg!(target_os = "macos") {
+            &["Library/Application Support"][..]
+        } else {
+            &[".local/share", ".config"]
+        };
+        for dir in dirs {
+            let dir = home.0.join("user").join(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::os::unix::fs::symlink(&home.0, dir.join("rustyard")).unwrap();
+        }
+        let bashrc = home.0.join("user/.bashrc");
+        let line = format!(". '{}' # Rustyard: replaced program names\n", path(&home.script_file()));
+        std::fs::write(&bashrc, [line.as_bytes(), b"# bl\xe5b\xe6r\n"].concat()).unwrap();
+        if freed {
+            home.write("stubs/utf8", &format!("{line}# mine"));
+            home.extend_stub(
+                "if [ \"$2\" = ripgrep ]; then read -r l < \"${0%/*}/utf8\"; echo \"$l\" > \"${0%/*}/../user/.bashrc\"; fi\n",
+            );
+        }
+        let mut child = home
+            .command(&["self", "uninstall", "--apps"])
+            .env_remove("RUSTYARD_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("XDG_CACHE_HOME", home.0.join("user/cache"))
+            .env("HOME", home.0.join("user"))
+            .env("SHELL", "/bin/bash")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if closed {
+            drop(child.stdout.take());
+        }
+        let out = child.wait_with_output().unwrap();
+
+        let case = format!("freed: {freed}, closed: {closed}: {}", said(&out));
+        assert_eq!(out.status.code(), Some(0), "{case}");
+        assert_eq!(home.calls(), ["uninstall eza", "uninstall ripgrep"], "{case}");
+        assert!(!home.script_file().exists(), "{case}");
+        let left = std::fs::read(&bashrc).unwrap();
+        let left = String::from_utf8_lossy(&left).contains("# Rustyard: replaced program names");
+        assert_eq!(left, !freed, "{case}");
+        if !closed {
+            assert_eq!(stdout(&out).matches("is not UTF-8 text").count(), 1, "{case}");
+        }
+    }
+}
+
 /// Every app's uninstall finds the same script in use.
 #[cfg(windows)]
 #[test]
