@@ -376,7 +376,7 @@ fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
 /// `rustyard self uninstall --apps | head -1`: a closed output ends Rustyard at
 /// the next line it prints, which must not be between an app and its names.
 #[test]
-fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
+fn a_closed_output_does_not_stop_the_uninstall_of_everything() {
     for damaged in [false, true] {
         let home = Home::new("self-closed", "cargo");
         home.takeover("cargo");
@@ -384,6 +384,13 @@ fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
         if damaged {
             home.write("receipts/other.toml", GARBAGE);
         }
+        // Not running, so it goes at once.
+        let own = home
+            .0
+            .join("Programs/Rustyard")
+            .join(format!("rustyard{}", std::env::consts::EXE_SUFFIX));
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
         let mut child = home
             .command(&["self", "uninstall", "--apps"])
             .stdin(Stdio::null())
@@ -392,7 +399,7 @@ fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
             .spawn()
             .unwrap();
         drop(child.stdout.take());
-        child.wait().unwrap();
+        let status = child.wait().unwrap();
 
         assert_eq!(
             home.calls(),
@@ -400,6 +407,8 @@ fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
             "damaged: {damaged}"
         );
         assert!(!home.script_file().exists(), "damaged: {damaged}: {}", home.script());
+        assert!(!own.exists(), "damaged: {damaged}");
+        assert_eq!(status.code(), Some(0), "damaged: {damaged}");
     }
 }
 
