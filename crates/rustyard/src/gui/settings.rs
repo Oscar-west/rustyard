@@ -55,21 +55,25 @@ impl Rustyard {
             path_notes.push(muted(s.clone()).size(12));
         }
         let start_menu = self.start_menu.map(|state| {
-            let (what, label, on) = match state {
-                Own::Missing | Own::Broken => ("Rustyard is not in the Start menu.", "Add to Start menu", true),
-                Own::Here => ("Rustyard is in the Start menu.", "Remove", false),
-                Own::Elsewhere => ("The Start menu opens another copy of Rustyard.", "Use this copy", true),
+            let (what, action) = match state {
+                Own::Missing | Own::Broken => ("Rustyard is not in the Start menu.", Some(("Add to Start menu", true))),
+                Own::Here => ("Rustyard is in the Start menu.", Some(("Remove", false))),
+                Own::Elsewhere => (
+                    "The Start menu opens another copy of Rustyard.",
+                    Some(("Use this copy", true)),
+                ),
+                Own::Scoop => ("Scoop put Rustyard in the Start menu, under Scoop Apps.", None),
             };
             setting(
                 "Start menu".into(),
                 vec![muted(what).size(12)],
-                Some(
+                action.map(|(label, on)| {
                     button(text(label).size(13))
                         .padding([6, 14])
                         .style(style::secondary)
                         .on_press(Message::StartMenu(on))
-                        .into(),
-                ),
+                        .into()
+                }),
             )
         });
         // Its own line, since some computers have many package managers.
@@ -150,6 +154,19 @@ impl Rustyard {
             caps("Appearance"),
             group(vec![setting("Theme".into(), vec![], Some(segments.into()))]),
             Space::new().height(4),
+            caps("Oxidize"),
+            group(vec![setting(
+                "Walk through Oxidize again".into(),
+                vec![muted("Look for programs here with a Rust version, and pick which to swap in.").size(12)],
+                Some(
+                    button(text("Start").size(13))
+                        .padding([6, 14])
+                        .style(style::secondary)
+                        .on_press(Message::Onboard(onboard::Act::Open))
+                        .into()
+                ),
+            )]),
+            Space::new().height(4),
             caps("Installation"),
             group(installation),
             Space::new().height(4),
@@ -193,6 +210,17 @@ impl Rustyard {
             ),
                 self.credits(),
                 auto_update,
+                setting(
+                    "Made a Rust app?".into(),
+                    vec![muted("Port your tool to Rust and list it in Rustyard.").size(12)],
+                    Some(
+                        button(text("How to list your app \u{2192}").size(13).font(style::SEMIBOLD))
+                            .padding(0)
+                            .style(style::link)
+                            .on_press(Message::Nav(Page::Port))
+                            .into()
+                    ),
+                ),
             ]),
         ]
         .spacing(12)

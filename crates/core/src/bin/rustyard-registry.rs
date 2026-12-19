@@ -17,7 +17,8 @@
 //!       releases without the cost of a full build. Every application looked up is compared with
 //!       `previous.json`: one whose repository was re-created or changed owner,
 //!       or whose release files were replaced, stays at its previous entry.
-//!       Those holds and other warnings go to `alerts.md` next to `out.json`.
+//!       Those holds go to `alerts.md` next to `out.json`; warnings only to
+//!       the log.
 //!       Applications that are not established (see `policy::established`)
 //!       are marked as new projects, and the file each platform installs is
 //!       checked for a GitHub build attestation; files seen before keep the
@@ -78,6 +79,12 @@ fn main() -> ExitCode {
         ["check", dir, ids @ ..] => check(Path::new(dir), ids),
         ["review", dir, out, files @ ..] => review_files(Path::new(dir), Path::new(out), files),
         ["sandbox", review, runs, out] => sandbox_report(Path::new(review), Path::new(runs), Path::new(out)),
+        ["bait"] => {
+            for b in audit::BAIT {
+                println!("{b}");
+            }
+            Ok(())
+        }
         ["verdict", review, parts, out, rest @ ..] if rest.len() <= 1 && rest.iter().all(|a| *a == "--auto") => {
             verdict(Path::new(review), Path::new(parts), Path::new(out), !rest.is_empty())
         }
@@ -308,6 +315,7 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
         return Ok(None);
     }
     let release = picked.release;
+    let uploaded_by_actions = release.as_ref().map(by_actions).unwrap_or_default();
     let found = files(&m, release.as_ref());
     let Files {
         assets: assets_kept,
@@ -343,6 +351,7 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
             created_at: info.created_at,
             new_project: !settled,
             attested: Vec::new(),
+            uploaded_by_actions: if settled { Vec::new() } else { uploaded_by_actions },
             funding,
         },
         manifest: m,
@@ -355,12 +364,120 @@ fn enrich(m: Manifest, policy: &Policy) -> Result<Option<Resolved>, String> {
     }))
 }
 
+/// The sha256 of each file of `release` that a GitHub Actions bot uploaded.
+fn by_actions(release: &github::Release) -> Vec<String> {
+    release
+        .assets
+        .iter()
+        .filter(|a| a.uploader.as_ref().is_some_and(|u| u.kind == "Bot"))
+        .filter_map(|a| a.digest.as_deref().and_then(virustotal::sha256_of))
+        .map(|sha| sha.to_ascii_lowercase())
+        .collect()
+}
+
+/// How a new project's offered files were made, weakest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Provenance {
+    /// A person uploaded at least one of them.
+    Person,
+    /// GitHub Actions uploaded every one.
+    Actions,
+    /// GitHub attests the build of every one.
+    Attested,
+}
+
+fn provenance(app: &App) -> Option<Provenance> {
+    let shas: Vec<String> = offered_files(&app.manifest, &app.meta.assets)
+        .iter()
+        .filter_map(|f| f.digest.as_deref().and_then(virustotal::sha256_of))
+        .map(|sha| sha.to_ascii_lowercase())
+        .collect();
+    if shas.is_empty() {
+        return None;
+    }
+    let all = |list: &[String]| shas.iter().all(|s| list.contains(s));
+    Some(if all(&app.meta.attested) {
+        Provenance::Attested
+    } else if all(&app.meta.uploaded_by_actions) {
+        Provenance::Actions
+    } else {
+        Provenance::Person
+    })
+}
+
+/// A new project's new release is held, and the previous one offered, when
+/// its files were made less verifiably than the release Rustyard offered
+/// before: a hijacked account most easily ships malware by uploading it by
+/// hand, outside the project's own release workflow.
+fn hold_weaker_releases(apps: &mut [App], before: &BTreeMap<String, App>, policy: &Policy, alerts: &mut Alerts) {
+    for app in apps.iter_mut() {
+        let Some(prev) = before.get(app.id()) else { continue };
+        if !app.new_project() || app.meta.latest_version == prev.meta.latest_version {
+            continue;
+        }
+        let (Some(was), Some(now)) = (provenance(prev), provenance(app)) else {
+            continue;
+        };
+        let fresh = app.meta.latest_version.clone().unwrap_or_default();
+        if now >= was || policy.accepts_version(app.id(), &fresh) {
+            continue;
+        }
+        let old = prev.meta.latest_version.clone().unwrap_or_default();
+        alerts.add(
+            app.id(),
+            format!(
+                "Held: {fresh}'s files were {}, but {old}'s were {}. If that is expected, add \
+                 `[[accept]] app = \"{}\" version = \"{fresh}\"` to security.toml",
+                describe(now),
+                describe(was),
+                app.id()
+            ),
+        );
+        alerts.add(
+            app.id(),
+            format!("Rustyard keeps offering {old} until this is resolved."),
+        );
+        *app = with_repo_facts(prev, app);
+    }
+}
+
+fn describe(p: Provenance) -> &'static str {
+    match p {
+        Provenance::Person => "uploaded by a person",
+        Provenance::Actions => "uploaded by GitHub Actions",
+        Provenance::Attested => "attested by GitHub",
+    }
+}
+
 /// The files of `release` that the index keeps, the systems they install on,
 /// and one line per target for the log.
 struct Files {
     assets: Vec<assets::Asset>,
     platforms: Vec<Os>,
     lines: Vec<String>,
+}
+
+/// The `.deb` or `.rpm` a Linux client with dpkg or rpm installs when the
+/// release has no portable build for `target`.
+fn distro_package(assets: &[assets::Asset], target: Platform, filter: Filter) -> Option<String> {
+    [(true, false, "Debian, Ubuntu"), (false, true, "Fedora, openSUSE")]
+        .into_iter()
+        .filter_map(|(allow_deb, allow_rpm, distros)| {
+            let filter = Filter {
+                allow_deb,
+                allow_rpm,
+                ..filter
+            };
+            match assets::resolve(assets, target, filter) {
+                Resolution::Selected { asset, emulated, .. } => Some(format!(
+                    "{} ({distros}){}",
+                    asset.name,
+                    if emulated { " (emulated)" } else { "" }
+                )),
+                _ => None,
+            }
+        })
+        .reduce(|a, b| format!("{a}, {b}"))
 }
 
 fn files(m: &Manifest, release: Option<&github::Release>) -> Result<Files, String> {
@@ -437,7 +554,13 @@ fn files(m: &Manifest, release: Option<&github::Release>) -> Result<Files, Strin
                                 os.key()
                             ));
                         }
-                        Resolution::NoMatch(_) => format!("{target}: no release asset"),
+                        Resolution::NoMatch(_) => match distro_package(&assets_kept, *target, filter) {
+                            Some(line) => {
+                                ok = true;
+                                format!("{target}: {line}")
+                            }
+                            None => format!("{target}: no release asset"),
+                        },
                     }
                 }
             };
@@ -517,7 +640,7 @@ fn pick_release(
 struct Verdict {
     /// Keep the previous entry until a maintainer accepts or blocks.
     hold: Vec<String>,
-    /// Publish, but tell a maintainer.
+    /// Publish, and say so in the log.
     warn: Vec<String>,
 }
 
@@ -551,8 +674,14 @@ fn compare(prev: &App, fresh: &App, policy: &Policy) -> Verdict {
                 && let (Some(x), Some(y)) = (&pa.digest, &fa.digest)
                 && x != y
             {
+                let hex = y.strip_prefix("sha256:").unwrap_or(y);
+                if policy.accepts_sha256(id, hex) {
+                    continue;
+                }
                 v.hold.push(format!(
-                    "{version}: the file {} was replaced after it was released ({x} became {y})",
+                    "{version}: the file {} was replaced after it was released ({x} became {y}). \
+                     If the new file is the publisher's own, add \
+                     `[[accept]] app = \"{id}\" sha256 = [\"{hex}\"]` to security.toml",
                     fa.name
                 ));
             }
@@ -665,8 +794,10 @@ fn partials(base: &Path, dir: &Path, ids: &[&str], today: &str) -> Result<(), Ve
 
 /// Review manifests submitted in a pull request (see `review`), writing the
 /// comment to `out`, or an empty file when none needs it. Fails when one is
-/// not ready to merge.
+/// not ready to merge. With `RUSTYARD_RECHECK=true`, set by the workflow for
+/// a pull request with the `recheck` label, listed apps are reviewed too.
 fn review_files(dir: &Path, out: &Path, files: &[&str]) -> Result<(), Vec<String>> {
+    let recheck = std::env::var("RUSTYARD_RECHECK").is_ok_and(|v| v == "true");
     let policy = match std::fs::read_to_string(dir.join("security.toml")) {
         Ok(t) => Policy::parse(&t).map_err(|e| vec![format!("security.toml: {e}")])?,
         Err(_) => Policy::default(),
@@ -683,6 +814,7 @@ fn review_files(dir: &Path, out: &Path, files: &[&str]) -> Result<(), Vec<String
                 vt.as_mut().map(|v| v as &mut dyn review::Scanner),
                 &mut review::GitHub,
                 now,
+                recheck,
             )
         })
         .collect();
@@ -759,7 +891,7 @@ fn sandbox_check(dir: &Path) -> audit::Check {
         return check(
             Outcome::Human,
             format!(
-                "With no network, `--help` and `--version` did more than print: {}.",
+                "With no network, run with `--help`, `--version` or no arguments, it did more than print: {}.",
                 shown.join("; ")
             ),
         );
@@ -773,7 +905,7 @@ fn sandbox_check(dir: &Path) -> audit::Check {
     check(
         Outcome::Pass,
         format!(
-            "Ran {} with `--help` and `--version`, with no network: it only printed.",
+            "Ran {} with `--help`, `--version` and no arguments, with no network and fake credentials in its home: it did nothing a maintainer needs to see.",
             names.join(", ")
         ),
     )
@@ -938,7 +1070,8 @@ fn release_blocked(app: &App, policy: &Policy) -> bool {
         .is_some_and(|v| policy.blocks_version(app.id(), v).is_some())
 }
 
-/// Holds and warnings per application, for `alerts.md`.
+/// Holds per application, for `alerts.md`: the changes that may mean a
+/// hijacked repository or release, which a maintainer must decide on.
 #[derive(Debug, Default)]
 struct Alerts(BTreeMap<String, Vec<String>>);
 
@@ -977,7 +1110,7 @@ fn reconcile(
             r.app.meta.funding.clone_from(&prev.meta.funding);
         }
         for w in &r.warn {
-            alerts.add(&id, format!("Warning: {w}"));
+            println!("{id}: warning: {w}");
         }
         let Some(prev) = before.get(&id) else {
             apps.push(r.app);
@@ -986,7 +1119,7 @@ fn reconcile(
         let prev_ok = !release_blocked(prev, policy);
         let verdict = compare(prev, &r.app, policy);
         for w in verdict.warn {
-            alerts.add(&id, format!("Warning: {w}"));
+            println!("{id}: warning: {w}");
         }
         let prev_version = prev.meta.latest_version.as_deref().unwrap_or("its previous entry");
         if !verdict.hold.is_empty() {
@@ -1091,6 +1224,7 @@ fn build(dir: &Path, out: &Path, options: &BuildOptions) -> Result<(), Vec<Strin
     check_attestations(&mut apps, &before, &mut |owner, repo, sha| {
         github::attested(owner, repo, sha).map_err(|e| e.to_string())
     });
+    hold_weaker_releases(&mut apps, &before, &policy, &mut alerts);
     let rustyard = github::latest_release(self_update::OWNER, self_update::REPO)
         .map_err(|e| vec![format!("Rustyard's own release: {e}")])?
         .map(|r| self_update::Release {
@@ -1503,6 +1637,46 @@ mod tests {
         assert_eq!(errors, ["no manifest with id `gone` (expected apps/gone.toml)"]);
     }
 
+    #[test]
+    fn linux_counts_when_its_only_builds_are_deb_and_rpm() {
+        let names = [
+            "pay-respects-0.9.0-x86_64-pc-windows-msvc.zip",
+            "pay-respects-0.9.0-x86_64-apple-darwin.tar.zst",
+            "pay-respects-0.9.0-x86_64-unknown-linux-musl.tar.zst",
+            "pay-respects_0.9.0-1_amd64.deb",
+            "pay-respects_0.9.0-1_arm64.deb",
+            "pay-respects-0.9.0-1.x86_64.rpm",
+            "pay-respects-0.9.0-1.aarch64.rpm",
+        ];
+        let release = github::Release {
+            tag_name: "v0.9.0".into(),
+            published_at: Some(OLD.into()),
+            draft: false,
+            prerelease: false,
+            assets: names
+                .iter()
+                .map(|n| github::ReleaseAsset {
+                    name: (*n).into(),
+                    browser_download_url: format!("https://example.com/{n}"),
+                    size: 1,
+                    digest: None,
+                    uploader: None,
+                })
+                .collect(),
+        };
+        let m = Manifest::parse(
+            "name = \"pay-respects\"\nrepository = \"https://github.com/iffse/pay-respects\"\ncategory = \"terminal\"\n",
+            "pay-respects",
+        )
+        .unwrap();
+        let found = files(&m, Some(&release)).unwrap();
+        assert_eq!(found.platforms, [Os::Windows, Os::Linux]);
+        assert!(found.lines.contains(
+            &"Linux x86-64: pay-respects_0.9.0-1_amd64.deb (Debian, Ubuntu), pay-respects-0.9.0-1.x86_64.rpm (Fedora, openSUSE)"
+                .to_string()
+        ));
+    }
+
     fn release(tag: &str, published: &str) -> github::Release {
         github::Release {
             tag_name: tag.into(),
@@ -1637,14 +1811,25 @@ mod tests {
     }
 
     #[test]
-    fn a_file_replaced_under_the_same_version_is_held() {
+    fn a_file_replaced_under_the_same_version_is_held_unless_accepted() {
+        let new = "b".repeat(64);
         let prev = app("v1", Some(1), Some(9), &[(TAR, "sha256:aa")]);
         let same = app("v1", Some(1), Some(9), &[(TAR, "sha256:aa")]);
-        let swapped = app("v1", Some(1), Some(9), &[(TAR, "sha256:bb")]);
-        let next = app("v2", Some(1), Some(9), &[(TAR, "sha256:bb")]);
+        let swapped = app("v1", Some(1), Some(9), &[(TAR, &format!("sha256:{new}"))]);
+        let next = app("v2", Some(1), Some(9), &[(TAR, &format!("sha256:{new}"))]);
         assert_eq!(compare(&prev, &same, &Policy::default()), Verdict::default());
-        assert_eq!(compare(&prev, &swapped, &Policy::default()).hold.len(), 1);
+        let held = compare(&prev, &swapped, &Policy::default()).hold;
+        assert_eq!(held.len(), 1);
+        assert!(held[0].contains(&format!("sha256 = [\"{new}\"]")), "{held:?}");
         assert_eq!(compare(&prev, &next, &Policy::default()), Verdict::default());
+        let accepted = Policy::parse(&format!("[[accept]]\napp = \"tool\"\nsha256 = [\"{new}\"]\n")).unwrap();
+        assert_eq!(compare(&prev, &swapped, &accepted), Verdict::default());
+        let other = Policy::parse(&format!(
+            "[[accept]]\napp = \"tool\"\nsha256 = [\"{}\"]\n",
+            "c".repeat(64)
+        ))
+        .unwrap();
+        assert_eq!(compare(&prev, &swapped, &other).hold.len(), 1);
     }
 
     #[test]
@@ -1666,6 +1851,24 @@ mod tests {
         let v = compare(&prev, &fresh, &Policy::default());
         assert!(v.hold.is_empty());
         assert_eq!(v.warn.len(), 2, "{v:?}");
+    }
+
+    #[test]
+    fn warnings_raise_no_alert() {
+        let prev = app(
+            "v1",
+            Some(1),
+            Some(9),
+            &[(TAR, "x"), ("tool-x86_64-unknown-linux-gnu.tar.gz.sha256", "y")],
+        );
+        let fresh = app("v2", Some(1), Some(9), &[(TAR, "z")]);
+        let before = BTreeMap::from([("tool".to_string(), prev)]);
+        let mut r = resolved(fresh.clone());
+        r.warn.push("the repository is now https://github.com/b/tool".into());
+        let mut alerts = Alerts::default();
+        let apps = reconcile(vec![r], &before, &Policy::default(), &mut alerts);
+        assert_eq!(apps, [fresh]);
+        assert!(alerts.0.is_empty(), "{}", alerts.markdown());
     }
 
     fn resolved(app: App) -> Resolved {
@@ -1804,6 +2007,31 @@ mod tests {
         let mut again = [new_project(&[TAR])];
         assert_eq!(attest(&mut again, &before, false), 0);
         assert_eq!(again[0].meta.attested, [SHA]);
+    }
+
+    #[test]
+    fn a_release_uploaded_by_hand_after_one_from_actions_is_held() {
+        let mut prev = new_project(&[TAR]);
+        prev.meta.uploaded_by_actions = vec![SHA.into()];
+        let before = BTreeMap::from([("tool".to_string(), prev)]);
+        let mut fresh = new_project(&[TAR]);
+        fresh.meta.latest_version = Some("v2".into());
+        let mut alerts = Alerts::default();
+
+        let mut apps = [fresh.clone()];
+        hold_weaker_releases(&mut apps, &before, &Policy::default(), &mut alerts);
+        assert_eq!(apps[0].meta.latest_version.as_deref(), Some("v1"));
+        assert!(alerts.0["tool"][0].starts_with("Held: v2's files were uploaded by a person"));
+
+        let accepted = Policy::parse("[[accept]]\napp = \"tool\"\nversion = \"v2\"\n").unwrap();
+        let mut apps = [fresh.clone()];
+        hold_weaker_releases(&mut apps, &before, &accepted, &mut Alerts::default());
+        assert_eq!(apps[0].meta.latest_version.as_deref(), Some("v2"));
+
+        fresh.meta.uploaded_by_actions = vec![SHA.into()];
+        let mut apps = [fresh];
+        hold_weaker_releases(&mut apps, &before, &Policy::default(), &mut Alerts::default());
+        assert_eq!(apps[0].meta.latest_version.as_deref(), Some("v2"));
     }
 
     #[test]

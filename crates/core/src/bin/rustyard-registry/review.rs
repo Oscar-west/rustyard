@@ -89,9 +89,10 @@ pub fn scan_file(file: &File, vt: &mut dyn Scanner, polls: u32) -> (Option<Strin
     (Some(sha), Verdict::Pending)
 }
 
-/// Why a submitted manifest needs a review: it is new, or it now points at
-/// another repository. `None` for any other change.
-pub fn reason(submitted: &Manifest, base: Option<&Manifest>) -> Option<String> {
+/// Why a submitted manifest needs a review: it is new, it now points at
+/// another repository, or a maintainer asked to check a listed app again
+/// (`recheck`). `None` for any other change.
+pub fn reason(submitted: &Manifest, base: Option<&Manifest>, recheck: bool) -> Option<String> {
     let canon = |u: &str| u.trim_end_matches('/').trim_end_matches(".git").to_lowercase();
     match base {
         None => Some("New app".into()),
@@ -100,6 +101,7 @@ pub fn reason(submitted: &Manifest, base: Option<&Manifest>) -> Option<String> {
             plain(&b.repository),
             plain(&submitted.repository)
         )),
+        Some(_) if recheck => Some("Listed app, checked again".into()),
         Some(_) => None,
     }
 }
@@ -139,6 +141,7 @@ pub trait Lookups {
     /// The tag's commit is on the repository's default branch.
     fn tag_on_default_branch(&mut self, owner: &str, repo: &str, tag: &str) -> Result<bool, String>;
     fn account(&mut self, login: &str) -> Result<Option<github::Account>, String>;
+    fn owned_repos(&mut self, login: &str) -> Result<Vec<github::OwnedRepo>, String>;
 }
 
 pub struct GitHub;
@@ -159,10 +162,16 @@ impl Lookups for GitHub {
     fn account(&mut self, login: &str) -> Result<Option<github::Account>, String> {
         github::account(login).map_err(|e| e.to_string())
     }
+
+    fn owned_repos(&mut self, login: &str) -> Result<Vec<github::OwnedRepo>, String> {
+        github::owned_repos(login).map_err(|e| e.to_string())
+    }
 }
 
 /// A publisher's account younger than this needs a maintainer's look.
 const ACCOUNT_DAYS: u64 = 90;
+/// Followers that show an account is used, not only old.
+const FOLLOWERS: u64 = 10;
 /// A new project's release must be this old, so a bad one has time to be noticed.
 /// When VirusTotal is still analysing a file, look again after this long.
 const VT_RETRY_SECS: u64 = 3600;
@@ -263,7 +272,10 @@ pub fn provenance(files: &[File], owner: &str, repo: &str, tag: Option<&str>, gh
 }
 
 /// How long the account behind the repository has existed.
-pub fn publisher(owner: &str, now: u64, gh: &mut dyn Lookups) -> Check {
+/// An account older than [`ACCOUNT_DAYS`] with a track record: another
+/// repository of its own, not a fork, at least that old, or [`FOLLOWERS`]
+/// followers. An old account bought to look trustworthy usually has neither.
+pub fn publisher(owner: &str, repo: &str, now: u64, gh: &mut dyn Lookups) -> Check {
     let account = match gh.account(owner) {
         Ok(Some(a)) => a,
         Ok(None) => return Check::new(PUBLISHER, Outcome::Human, "The account was not found."),
@@ -280,14 +292,52 @@ pub fn publisher(owner: &str, now: u64, gh: &mut dyn Lookups) -> Check {
         since.as_deref().unwrap_or("an unknown date")
     );
     let cutoff = rfc3339(now.saturating_sub(ACCOUNT_DAYS * 86_400));
-    if account.created_at.as_deref().is_some_and(|c| c <= cutoff.as_str()) {
-        Check::new(PUBLISHER, Outcome::Pass, format!("{about}."))
-    } else {
-        Check::new(
+    if !account.created_at.as_deref().is_some_and(|c| c <= cutoff.as_str()) {
+        return Check::new(
             PUBLISHER,
             Outcome::Human,
             format!("{about}: the account is younger than {ACCOUNT_DAYS} days."),
-        )
+        );
+    }
+    let followers = account.followers.unwrap_or(0);
+    if followers >= FOLLOWERS {
+        return Check::new(PUBLISHER, Outcome::Pass, format!("{about}, {followers} followers."));
+    }
+    let older = match gh.owned_repos(owner) {
+        Ok(repos) => repos.into_iter().find(|r| {
+            !r.fork
+                && !r.name.eq_ignore_ascii_case(repo)
+                && r.created_at.as_deref().is_some_and(|c| c <= cutoff.as_str())
+        }),
+        Err(e) => {
+            return Check::new(
+                PUBLISHER,
+                Outcome::Human,
+                format!("{about}: repositories not looked up: {}", plain(&e)),
+            );
+        }
+    };
+    match older {
+        Some(r) => Check::new(
+            PUBLISHER,
+            Outcome::Pass,
+            format!(
+                "{about}; it made {} in {}.",
+                plain(&r.name),
+                r.created_at
+                    .as_deref()
+                    .and_then(registry::month_year)
+                    .unwrap_or_default()
+            ),
+        ),
+        None => Check::new(
+            PUBLISHER,
+            Outcome::Human,
+            format!(
+                "{about}: no other repository of its own older than {ACCOUNT_DAYS} days, and \
+                 {followers} followers. An old account with no track record may have been bought."
+            ),
+        ),
     }
 }
 
@@ -362,6 +412,7 @@ pub fn review_one(
     vt: Option<&mut dyn Scanner>,
     gh: &mut dyn Lookups,
     now: u64,
+    recheck: bool,
 ) -> Option<AppReview> {
     let stem = submitted.file_stem()?.to_str()?;
     let failed = |what: String| AppReview {
@@ -382,7 +433,7 @@ pub fn review_one(
     let base = std::fs::read_to_string(dir.join("apps").join(format!("{stem}.toml")))
         .ok()
         .and_then(|t| Manifest::parse(&t, stem).ok());
-    let why = reason(&manifest, base.as_ref())?;
+    let why = reason(&manifest, base.as_ref(), recheck)?;
     let added = base.is_none();
     let title = format!("### `{}`\n\n", plain(&manifest.name));
     let resolved = match enrich(manifest, policy) {
@@ -419,7 +470,7 @@ pub fn review_one(
     let mut checks = vec![provenance(&files, owner, repo, tag, gh)];
     let mut notes = String::new();
     if app.new_project() {
-        checks.push(publisher(owner, now, gh));
+        checks.push(publisher(owner, repo, now, gh));
         let (check, table) = virustotal_check(&files, vt, now);
         checks.push(check);
         notes = table;
@@ -451,6 +502,15 @@ pub fn review_one(
             tag: tag.map(str::to_string),
             downloads: !files.is_empty(),
             linux,
+            files: files
+                .iter()
+                .filter(|f| f.url.starts_with("https://"))
+                .map(|f| FileRef {
+                    name: f.name.clone(),
+                    url: f.url.clone(),
+                    sha256: f.sha256.clone(),
+                })
+                .collect(),
         }),
     })
 }
@@ -590,13 +650,23 @@ mod tests {
     #[test]
     fn only_new_apps_and_moved_repositories_are_reviewed() {
         let a = manifest("https://github.com/a/tool");
-        assert_eq!(reason(&a, None).as_deref(), Some("New app"));
-        assert_eq!(reason(&a, Some(&manifest("https://github.com/A/tool/"))), None);
+        assert_eq!(reason(&a, None, false).as_deref(), Some("New app"));
+        assert_eq!(reason(&a, Some(&manifest("https://github.com/A/tool/")), false), None);
         assert!(
-            reason(&a, Some(&manifest("https://github.com/b/tool")))
+            reason(&a, Some(&manifest("https://github.com/b/tool")), false)
                 .unwrap()
                 .starts_with("Repository changed")
         );
+    }
+
+    #[test]
+    fn a_recheck_reviews_a_listed_app_again() {
+        let a = manifest("https://github.com/a/tool");
+        assert_eq!(
+            reason(&a, Some(&manifest("https://github.com/a/tool")), true).as_deref(),
+            Some("Listed app, checked again")
+        );
+        assert_eq!(reason(&a, None, true).as_deref(), Some("New app"));
     }
 
     #[derive(Default)]
@@ -605,6 +675,8 @@ mod tests {
         uploader: Option<(&'static str, &'static str)>,
         on_default: bool,
         account_created: Option<&'static str>,
+        followers: u64,
+        other_repo: Option<(&'static str, &'static str)>,
         releases: u32,
         compares: u32,
     }
@@ -620,6 +692,7 @@ mod tests {
                 kind: kind.into(),
                 created_at: None,
                 public_repos: None,
+                followers: None,
             });
             Ok(Some(github::Release {
                 tag_name: tag.into(),
@@ -648,7 +721,20 @@ mod tests {
                 kind: "User".into(),
                 created_at: Some(c.into()),
                 public_repos: Some(12),
+                followers: Some(self.followers),
             }))
+        }
+
+        fn owned_repos(&mut self, _: &str) -> Result<Vec<github::OwnedRepo>, String> {
+            Ok(self
+                .other_repo
+                .iter()
+                .map(|(name, created)| github::OwnedRepo {
+                    name: (*name).into(),
+                    fork: false,
+                    created_at: Some((*created).into()),
+                })
+                .collect())
         }
     }
 
@@ -721,13 +807,34 @@ mod tests {
         let now = NOW;
         let mut gh = FakeGitHub {
             account_created: Some("2019-03-01T00:00:00Z"),
+            other_repo: Some(("dotfiles", "2020-05-01T00:00:00Z")),
             ..FakeGitHub::default()
         };
-        let c = publisher("a", now, &mut gh);
+        let c = publisher("a", "tool", now, &mut gh);
         assert_eq!(c.outcome, Outcome::Pass);
-        assert_eq!(c.detail, "a since March 2019, 12 public repositories.");
+        assert_eq!(
+            c.detail,
+            "a since March 2019, 12 public repositories; it made dotfiles in May 2020."
+        );
         gh.account_created = Some("2026-12-01T00:00:00Z");
-        assert_eq!(publisher("a", now, &mut gh).outcome, Outcome::Human);
-        assert_eq!(publisher("a", now, &mut FakeGitHub::default()).outcome, Outcome::Human);
+        assert_eq!(publisher("a", "tool", now, &mut gh).outcome, Outcome::Human);
+        assert_eq!(
+            publisher("a", "tool", now, &mut FakeGitHub::default()).outcome,
+            Outcome::Human
+        );
+    }
+
+    #[test]
+    fn an_old_account_with_no_track_record_needs_a_maintainer() {
+        let mut gh = FakeGitHub {
+            account_created: Some("2019-03-01T00:00:00Z"),
+            other_repo: Some(("tool", "2019-04-01T00:00:00Z")),
+            ..FakeGitHub::default()
+        };
+        let c = publisher("a", "tool", NOW, &mut gh);
+        assert_eq!(c.outcome, Outcome::Human);
+        assert!(c.detail.contains("may have been bought"));
+        gh.followers = 25;
+        assert_eq!(publisher("a", "tool", NOW, &mut gh).outcome, Outcome::Pass);
     }
 }
