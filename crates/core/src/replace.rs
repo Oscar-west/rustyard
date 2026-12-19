@@ -474,9 +474,19 @@ fn gone(paths: &Paths, r: &Receipt) -> Vec<Takeover> {
 
 fn release_in(paths: &Paths, gone: &[Takeover], profiles: &[Profile]) -> Result<bool> {
     let others = takeovers(paths);
-    edit_scripts(paths, profiles, |family, name, old| {
+    // An earlier try may have removed the script, but not the line that loads
+    // it. The line stays while another app's names need it.
+    let stray: Vec<&Profile> = profiles
+        .iter()
+        .filter(|p| others.is_empty() && !generated(paths, p.family).exists() && loads(p))
+        .collect();
+    let mut changed = false;
+    let edited = edit_scripts(paths, profiles, |family, name, old| {
         (!goes(gone, &others, family, name, old)).then(|| old.to_string())
-    })
+    });
+    let mut done = vec![edited.map(|c| changed = c)];
+    done.extend(stray.into_iter().map(|p| edit_profile(&p.file, None)));
+    all(done).map(|()| changed)
 }
 
 /// Whether the entry `text` for `name` goes with `gone`, where one without a
