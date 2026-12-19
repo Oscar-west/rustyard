@@ -629,6 +629,58 @@ fn uninstalling_every_app_tells_of_one_file_once() {
     assert_eq!(notes, 1, "{}", said(&out));
 }
 
+/// eza and fd each have a name. The script cannot be written at first; beside a
+/// damaged receipt each app then has news of its own, whether that ends or not.
+#[test]
+fn uninstalling_every_app_tells_of_each_apps_own_names() {
+    for freed in [true, false] {
+        let home = Home::new("self-own-names", "cargo");
+        let named = |id: &str, command: &str| {
+            let receipt = receipt(id, "cargo");
+            format!("{receipt}\n[[replaces]]\ncommand = \"{command}\"\nmode = \"redirect\"\nprogram = \"{id}\"\n")
+        };
+        home.write("receipts/fd.toml", &named("fd", "find"));
+        home.takeover_by("eza", "cargo", "redirect", "eza");
+        home.write("receipts/bat.toml", &receipt("bat", "cargo"));
+        home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+        home.write("receipts/other.toml", GARBAGE);
+        // Waits with bat until the test has blocked the script.
+        home.extend_stub(if cfg!(windows) {
+            ":w\r\nif \"%~2\"==\"bat\" if not exist \"%~dp0go\" goto w\r\n"
+        } else {
+            "while [ \"$2\" = bat ] && [ ! -e \"${0%/*}/go\" ]; do :; done\n"
+        });
+        if freed {
+            home.extend_stub(if cfg!(windows) {
+                "if \"%~2\"==\"ripgrep\" for /d %%d in (\"%~dp0..\\replace.tmp*\") do rmdir \"%%d\"\r\n"
+            } else {
+                "if [ \"$2\" = ripgrep ]; then /bin/rmdir \"${0%/*}\"/../replace.tmp*; fi\n"
+            });
+        }
+        let child = home
+            .command(&["self", "uninstall", "--apps"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::fs::create_dir(home.script_file().with_extension(format!("tmp{}", child.id()))).unwrap();
+        home.write("stubs/go", "");
+        let out = child.wait_with_output().unwrap();
+
+        let case = format!("freed: {freed}: {}", said(&out));
+        assert_eq!(out.status.code(), Some(if freed { 0 } else { 1 }), "{case}");
+        for id in ["eza", "fd"] {
+            let news = if freed {
+                format!("only the old names of {id} were given back")
+            } else {
+                format!("remove Rustyard's lines for {id} from")
+            };
+            assert!(stdout(&out).contains(&news), "{case}");
+        }
+    }
+}
+
 /// The whole program with a home and a .bashrc of its own. Elsewhere the tests
 /// set RUSTYARD_HOME, with which Rustyard looks at no profile, and Windows
 /// gives no program another documents folder.
