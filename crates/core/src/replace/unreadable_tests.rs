@@ -493,6 +493,86 @@ fn a_profile_that_is_not_utf8_keeps_no_family_from_losing_the_name() {
     }
 }
 
+/// Puts a folder with a file in it where the script of `family` goes.
+fn block(paths: &Paths, family: Family) -> PathBuf {
+    let file = generated(paths, family);
+    fs::remove_file(&file).ok();
+    fs::create_dir_all(&file).unwrap();
+    fs::write(file.join("keep"), "").unwrap();
+    file
+}
+
+#[test]
+fn a_script_that_cannot_be_changed_is_named_and_stops_no_other() {
+    let sets: [&[Family]; 4] = [
+        &[Family::Sh],
+        &[Family::Fish],
+        &[Family::PowerShell],
+        &[Family::Sh, Family::PowerShell],
+    ];
+    for blocked in sets {
+        for left in [Vec::new(), vec![takeover("cat", Mode::Retire)]] {
+            let case = format!("{blocked:?} blocked, {left:?} left");
+            let (dir, paths) = paths_in("write-goes-on");
+            let profiles = FAMILIES.map(|family| Profile {
+                family,
+                file: dir.join(format!("profile-{family:?}")),
+            });
+            for p in &profiles {
+                fs::write(&p.file, "# mine\n").unwrap();
+            }
+            write(&paths, &[takeover("ls", Mode::Redirect)], &profiles).unwrap();
+            for family in blocked {
+                block(&paths, *family);
+            }
+
+            let err = write(&paths, &left, &profiles).expect_err(&case).to_string();
+
+            for p in &profiles {
+                let file = generated(&paths, p.family);
+                let is_blocked = blocked.contains(&p.family);
+                assert_eq!(err.contains(&file.display().to_string()), is_blocked, "{case}: {err}");
+                if !is_blocked {
+                    let now = fs::read_to_string(&file).unwrap_or_default();
+                    let expected = if left.is_empty() {
+                        String::new()
+                    } else {
+                        script(p.family, &left)
+                    };
+                    assert_eq!(now, expected, "{case}: {:?}", p.family);
+                }
+                let loads = fs::read_to_string(&p.file).unwrap().contains(MARKER);
+                assert_eq!(loads, !left.is_empty(), "{case}: the profile of {:?}", p.family);
+            }
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+}
+
+/// Unlike after an uninstall, nothing is gone yet when these fail.
+#[test]
+fn apply_and_restore_still_fail_when_the_script_cannot_be_changed() {
+    let (dir, paths) = paths_in("failure-stays");
+    synced(&paths, &receipt("eza", "ls", Mode::Redirect));
+    let file = block(&paths, if cfg!(windows) { Family::PowerShell } else { Family::Sh });
+    let file = file.display().to_string();
+    let manifest = "name = \"eza\"\nrepository = \"https://github.com/a/eza\"\nbinaries = [\"eza\"]";
+    let app = App {
+        manifest: crate::manifest::Manifest::parse(manifest, "eza").unwrap(),
+        meta: Default::default(),
+    };
+
+    let err = apply(&paths, &app, &["dir".to_string()], Mode::Redirect).unwrap_err();
+    assert!(err.to_string().contains(&file), "{err}");
+    let kept = receipts::load(&paths, "eza").unwrap().replaces;
+    assert_eq!(kept.len(), 1, "the old choice is put back: {kept:?}");
+    assert_eq!(kept[0].command, "ls");
+
+    let err = restore(&paths, "eza").unwrap_err();
+    assert!(err.to_string().contains(&file), "{err}");
+    fs::remove_dir_all(dir).ok();
+}
+
 /// Programs whose paths each shell must quote; in the last, the name itself.
 fn awkward_programs() -> Vec<String> {
     [
