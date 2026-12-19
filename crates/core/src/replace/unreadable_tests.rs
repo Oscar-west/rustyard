@@ -572,7 +572,7 @@ fn a_note_on_a_profile_alone_says_no_name_is_left() {
         fs::write(&profile, &latin1).unwrap();
         let why = write(&paths, &takeovers(&paths), &profiles).expect_err("the profile is not UTF-8");
 
-        let note = left_note(&paths, &eza, &why);
+        let note = left_note(&paths, &eza, &why, true);
 
         let case = format!("others: {others}: {note}");
         assert!(note.contains("No old name of eza is left"), "{case}");
@@ -582,6 +582,27 @@ fn a_note_on_a_profile_alone_says_no_name_is_left() {
         assert_eq!(note.contains("remove Rustyard's line from it"), !others, "{case}");
         fs::remove_dir_all(dir).ok();
     }
+}
+
+/// `self uninstall --apps` has no next start to promise.
+#[test]
+fn only_a_rustyard_that_stays_is_to_be_opened_again() {
+    let (dir, paths) = paths_in("note-stays");
+    let eza = receipt("eza", "ls", Mode::Redirect);
+    synced(&paths, &eza);
+    receipts::delete(&paths, "eza").unwrap();
+    let why = Error::new("in use");
+
+    for stays in [true, false] {
+        let note = left_note(&paths, &eza, &why, stays);
+        assert_eq!(note.contains("open Rustyard again"), stays, "{note}");
+        let by_hand = format!(
+            "remove Rustyard's lines for eza from {} yourself",
+            native(&paths).display()
+        );
+        assert!(note.contains(&by_hand), "{note}");
+    }
+    fs::remove_dir_all(dir).ok();
 }
 
 /// `apply` puts the receipts back and writes again, which must leave a

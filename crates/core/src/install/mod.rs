@@ -414,6 +414,17 @@ pub struct Removal {
 }
 
 pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> {
+    let mut out = remove(r, paths, interactive)?;
+    let note = give_back_names(r, paths, true);
+    out.message = [out.message, note]
+        .into_iter()
+        .flatten()
+        .reduce(|a, b| format!("{a} {b}"));
+    Ok(out)
+}
+
+/// [`uninstall`] without [`give_back_names`].
+pub fn remove(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> {
     let mut out = Removal::default();
     match &r.method {
         Method::Package { manager, package } => {
@@ -456,22 +467,23 @@ pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Remova
     }
     receipts::delete(paths, &r.id)?;
     settle(paths, &r.id);
+    Ok(out)
+}
+
+/// Give back the old names of the removed `r`. The app is gone either way, so
+/// a name left behind is only a note. Whether Rustyard itself `stays`, and can
+/// try again.
+pub fn give_back_names(r: &Receipt, paths: &Paths, stays: bool) -> Option<String> {
+    let left = |why| crate::replace::left_note(paths, r, &why, stays);
     // `sync` removes no name while a receipt is unreadable, so take out only
-    // this app's names, or they would open the removed program. The app is
-    // gone either way, so an old name left behind is only a note.
-    let left = |why| crate::replace::left_note(paths, r, &why);
-    let note = if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
+    // this app's names, or they would open the removed program.
+    if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
         crate::replace::release(paths, r).map_or_else(|why| Some(left(why)), |changed| changed.then_some(note))
     } else if !r.replaces.is_empty() || crate::replace::behind(paths) {
         crate::replace::sync(paths).err().map(left)
     } else {
         None
-    };
-    out.message = [out.message, note]
-        .into_iter()
-        .flatten()
-        .reduce(|a, b| format!("{a} {b}"));
-    Ok(out)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

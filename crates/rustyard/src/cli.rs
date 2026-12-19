@@ -152,8 +152,9 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
         SelfCommand::Uninstall { apps } => {
             let mut failed = 0;
             if apps {
+                let mut gone = Vec::new();
                 for r in receipts::load_all(&paths) {
-                    match install::uninstall(&r, &paths, true) {
+                    match install::remove(&r, &paths, true) {
                         Ok(out) => {
                             println!("{} uninstalled ({} items removed).", r.name, out.removed.len());
                             for k in out.kept {
@@ -162,12 +163,17 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
                             if let Some(m) = out.message {
                                 println!("  {m}");
                             }
+                            gone.push(r);
                         }
                         Err(e) => {
                             failed += 1;
                             eprintln!("{}: {e}", r.name);
                         }
                     }
+                }
+                // Last, as no later start of Rustyard repairs what is left.
+                for m in gone.iter().filter_map(|r| install::give_back_names(r, &paths, false)) {
+                    println!("{m}");
                 }
             }
             for s in self_install::uninstall(&paths)? {
