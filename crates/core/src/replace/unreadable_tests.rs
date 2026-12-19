@@ -331,6 +331,28 @@ fn behind_is_whether_the_script_differs_from_the_receipts() {
     fs::remove_dir_all(dir).ok();
 }
 
+/// A name can be in the script but in no receipt. Uninstall is the last chance
+/// to take it out before its program is gone.
+#[test]
+fn uninstall_removes_a_leftover_name_its_receipt_does_not_have() {
+    let (dir, paths) = paths_in("uninstall-leftover");
+    let mut r = receipt("eza", "ls", Mode::Redirect);
+    let before = synced(&paths, &r);
+    r.replaces.clear();
+    receipts::save(&paths, &r).unwrap();
+    assert_eq!(sync(&paths).unwrap(), None);
+    fs::write(native(&paths), before).unwrap();
+
+    crate::install::uninstall(&r, &paths, false).unwrap();
+
+    for family in FAMILIES {
+        let left = fs::read_to_string(generated(&paths, family)).unwrap_or_default();
+        assert_eq!(left, "", "{family:?}: `ls` still opens the removed program");
+        assert!(!generated(&paths, family).exists(), "{family:?}");
+    }
+    fs::remove_dir_all(dir).ok();
+}
+
 /// Puts a file where the receipts folder was, so it exists but cannot be
 /// listed on any platform.
 fn make_unlistable(paths: &Paths) {
@@ -416,6 +438,44 @@ fn a_profile_keeps_the_load_line_until_the_last_name_goes() {
         assert!(!generated(&paths, family).exists(), "{family:?}");
         let own = format!("{ABOVE}{BELOW}");
         assert_eq!(fs::read_to_string(&file).unwrap(), own, "{family:?}");
+        fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[test]
+fn a_profile_that_is_not_utf8_keeps_no_family_from_losing_the_name() {
+    const OWN: &str = "# mine\n";
+    for broken in FAMILIES {
+        let (dir, paths) = paths_in("release-latin1");
+        let profiles = FAMILIES.map(|family| Profile {
+            family,
+            file: dir.join(format!("profile-{family:?}")),
+        });
+        for p in &profiles {
+            fs::write(&p.file, OWN).unwrap();
+        }
+        let ls = takeover("ls", Mode::Redirect);
+        write(&paths, std::slice::from_ref(&ls), &profiles).unwrap();
+        let bad = &profiles.iter().find(|p| p.family == broken).unwrap().file;
+        let mut latin1 = fs::read(bad).unwrap();
+        latin1.extend_from_slice(b"# bl\xe5b\xe6r\n");
+        fs::write(bad, &latin1).unwrap();
+
+        let err = release_in(&paths, &[ls], &profiles).expect_err("a profile was left as it was");
+
+        assert!(err.to_string().contains("is not UTF-8 text"), "{broken:?}: {err}");
+        for p in &profiles {
+            let (family, script) = (p.family, generated(&paths, p.family));
+            assert!(
+                !script.exists(),
+                "{broken:?} is not UTF-8: {family:?} still has the name"
+            );
+            let expected = if family == broken { &latin1[..] } else { OWN.as_bytes() };
+            assert!(
+                fs::read(&p.file).unwrap() == expected,
+                "{broken:?} is not UTF-8: the profile of {family:?}"
+            );
+        }
         fs::remove_dir_all(dir).ok();
     }
 }

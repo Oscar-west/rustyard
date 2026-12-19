@@ -148,3 +148,32 @@ fn an_install_over_a_torn_receipt_keeps_it_and_says_so() {
     assert!(note.contains(&bad.display().to_string()), "note: {note}");
     assert_eq!(receipts::load(&paths, "tool").unwrap().version, "2.0.0");
 }
+
+/// The fresh receipt has no names, so the script must not have them either:
+/// uninstall would not know to take them out.
+#[test]
+fn an_install_over_a_torn_receipt_gives_back_its_old_names() {
+    let (_home, paths) = paths_in("finish-torn-names");
+    installed_before(&paths);
+    fs::write(paths.receipts.join("tool.toml"), "").unwrap();
+    let fresh = Receipt {
+        replaces: Vec::new(),
+        ..receipt(&paths, "2.0.0", "new-tool")
+    };
+    let assert_no_name = |when: &str| {
+        for name in ["replace.sh", "replace.fish", "replace.ps1"] {
+            let left = fs::read_to_string(paths.data.join(name)).unwrap_or_default();
+            assert!(!left.contains("old-tool"), "{when}: {name} still has `ls`: {left}");
+        }
+    };
+
+    let done = finish(&paths, fresh, &app()).unwrap();
+
+    let note = done.note.expect("keeping the old receipt must be said");
+    assert!(note.contains("tool.toml.bad"), "note: {note}");
+    assert_no_name("after the install");
+
+    fs::write(paths.receipts.join("other.toml"), "").unwrap();
+    uninstall(&done.receipt, &paths, false).unwrap();
+    assert_no_name("after the uninstall");
+}
