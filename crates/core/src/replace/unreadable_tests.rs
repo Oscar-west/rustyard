@@ -690,7 +690,11 @@ fn an_outdated_script_counts_only_when_a_profile_loads_it() {
         if profile == "another shell's" {
             fs::write(&profiles[0].file, &loads).unwrap();
             // One without a script here: fish gets one everywhere but on Windows.
-            profiles[0].family = if cfg!(windows) { Family::Fish } else { Family::PowerShell };
+            profiles[0].family = if cfg!(windows) {
+                Family::Fish
+            } else {
+                Family::PowerShell
+            };
         }
 
         let (left, note) = left_note_in(&paths, &removed, &why, false, Some(&profiles));
