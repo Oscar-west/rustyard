@@ -652,6 +652,7 @@ fn an_outdated_script_counts_only_when_a_profile_loads_it() {
         (true, "loads it"),
         (true, "gone"),
         (true, "unreadable"),
+        (true, "UTF-16"),
         (false, "loads it"),
         (false, "gone"),
     ] {
@@ -663,6 +664,7 @@ fn an_outdated_script_counts_only_when_a_profile_loads_it() {
             file: dir.join("profile"),
         }];
         write(&paths, &eza.replaces, &profiles).unwrap();
+        let loads = fs::read_to_string(&profiles[0].file).unwrap();
         let removed = if stale {
             eza.clone()
         } else {
@@ -677,6 +679,12 @@ fn an_outdated_script_counts_only_when_a_profile_loads_it() {
         }
         if profile == "unreadable" {
             fs::create_dir(&profiles[0].file).unwrap();
+        }
+        if profile == "UTF-16" {
+            // As Out-File of Windows PowerShell writes it.
+            let wide = format!("\u{feff}{loads}");
+            let wide: Vec<u8> = wide.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            fs::write(&profiles[0].file, wide).unwrap();
         }
 
         let (left, note) = left_note_in(&paths, &removed, &why, false, Some(&profiles));

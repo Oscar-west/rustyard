@@ -505,27 +505,35 @@ fn uninstalling_every_app_goes_on_when_its_errors_are_not_read() {
 /// The second finds nothing left to take out, but the receipt is still damaged.
 #[test]
 fn a_second_try_still_tells_of_a_damaged_receipt() {
-    let home = Home::new("self-again-damaged", "cargo");
-    home.takeover("cargo");
-    home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
-    home.write("receipts/other.toml", GARBAGE);
-    let other = if cfg!(windows) { "replace.sh" } else { "replace.ps1" };
-    std::fs::create_dir(home.0.join(other)).unwrap();
-    home.extend_stub(if cfg!(windows) {
-        "if \"%~2\"==\"ripgrep\" rmdir \"%~dp0..\\replace.sh\"\r\n"
-    } else {
-        "if [ \"$2\" = ripgrep ]; then /bin/rmdir \"${0%/*}/../replace.ps1\"; fi\n"
-    });
+    // Whether eza's receipt knows that `ls` opens it.
+    for known in [true, false] {
+        let home = Home::new("self-again-damaged", "cargo");
+        home.takeover_by("eza", "cargo", "redirect", "eza");
+        if !known {
+            home.write("receipts/eza.toml", &receipt("eza", "cargo"));
+        }
+        // Also tried again, but it never had an old name.
+        home.write("receipts/fd.toml", &receipt("fd", "cargo"));
+        home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+        home.write("receipts/other.toml", GARBAGE);
+        let other = if cfg!(windows) { "replace.sh" } else { "replace.ps1" };
+        std::fs::create_dir(home.0.join(other)).unwrap();
+        home.extend_stub(if cfg!(windows) {
+            "if \"%~2\"==\"ripgrep\" rmdir \"%~dp0..\\replace.sh\"\r\n"
+        } else {
+            "if [ \"$2\" = ripgrep ]; then /bin/rmdir \"${0%/*}/../replace.ps1\"; fi\n"
+        });
 
-    let out = home.run(&["self", "uninstall", "--apps"]);
+        let out = home.run(&["self", "uninstall", "--apps"]);
 
-    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    assert!(!home.script_file().exists() && !home.0.join(other).exists());
-    assert!(
-        stdout(&out).contains("other.toml") && stdout(&out).contains("only the old names of eza were given back"),
-        "{}",
-        said(&out)
-    );
+        let case = format!("known: {known}: {}", said(&out));
+        let text = stdout(&out);
+        assert_eq!(out.status.code(), Some(0), "{case}");
+        assert!(!home.script_file().exists() && !home.0.join(other).exists(), "{case}");
+        assert!(text.contains("other.toml"), "{case}");
+        assert!(text.contains("only the old names of eza were given back"), "{case}");
+        assert!(!text.contains("names of fd"), "{case}");
+    }
 }
 
 /// Every app's uninstall finds the same script in use.
