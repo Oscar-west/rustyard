@@ -413,9 +413,8 @@ fn a_closed_output_does_not_stop_the_uninstall_of_everything() {
 }
 
 /// The first app has every kind of line to print, and one app stays.
-#[test]
-fn a_closed_output_keeps_the_exit_code_of_an_uninstall_of_everything() {
-    let home = Home::new("self-closed-code", "cargo");
+fn home_with_every_kind_of_line(tag: &str) -> Home {
+    let home = Home::new(tag, "cargo");
     home.takeover("cargo");
     // Its own installer put it there, with a file that is not Rustyard's.
     let method = "[method]\ntype = \"assisted\"\nformat = \"pkg\"\n";
@@ -429,6 +428,33 @@ fn a_closed_output_keeps_the_exit_code_of_an_uninstall_of_everything() {
     home.write("receipts/aaa.toml", &format!("{aaa}files = [\"{outside}\"]\n{method}"));
     // Only Cargo is on PATH.
     home.write("receipts/bat.toml", &receipt("bat", "homebrew"));
+    home
+}
+
+#[test]
+fn uninstalling_every_app_says_what_stays() {
+    let home = home_with_every_kind_of_line("self-lines");
+
+    let out = home.run(&["self", "uninstall", "--apps"]);
+
+    let case = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{case}");
+    assert!(stdout(&out).contains("aaa uninstalled"), "{case}");
+    assert!(
+        stdout(&out).contains("left in place, because it is not Rustyard's: "),
+        "{case}"
+    );
+    assert!(stdout(&out).contains("nowhere/aaa"), "{case}");
+    assert!(
+        stdout(&out).contains("aaa was installed by the system installer"),
+        "{case}"
+    );
+    assert!(stderr(&out).lines().any(|l| l.starts_with("bat: ")), "{case}");
+}
+
+#[test]
+fn a_closed_output_keeps_the_exit_code_of_an_uninstall_of_everything() {
+    let home = home_with_every_kind_of_line("self-closed-code");
     let mut child = home
         .command(&["self", "uninstall", "--apps"])
         .stdin(Stdio::null())
