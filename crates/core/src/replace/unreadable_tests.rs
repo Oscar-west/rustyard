@@ -697,6 +697,21 @@ fn an_outdated_script_counts_only_when_a_profile_loads_it() {
     }
 }
 
+/// PowerShell may be off the PATH now and its profile still load the script.
+#[cfg(windows)]
+#[test]
+fn a_note_looks_at_the_profile_of_a_powershell_that_is_not_on_path() {
+    let docs = PathBuf::from(r"C:\nowhere\Documents");
+    let files: Vec<PathBuf> = profiles_to_check(Some(docs.clone()))
+        .into_iter()
+        .map(|p| p.file)
+        .collect();
+    for dir in ["WindowsPowerShell", "PowerShell"] {
+        let file = docs.join(dir).join("profile.ps1");
+        assert!(files.contains(&file), "{files:?}");
+    }
+}
+
 /// The script cannot even be read. Once it can, the next start repairs it.
 #[test]
 fn a_locked_script_is_repaired_at_the_next_start() {

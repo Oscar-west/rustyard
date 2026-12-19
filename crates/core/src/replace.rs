@@ -246,9 +246,27 @@ fn without(family: Family, script: &str, gone: &[Takeover], others: &[Takeover])
 /// Rustyard itself `stays` or not: its next start tries again, but only when it
 /// sees a difference. With whether an old name may be left.
 pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) -> (bool, String) {
-    let profiles: Option<Vec<Profile>> =
-        (!paths.isolated).then(|| profiles_here().into_iter().map(|(p, _)| p).collect());
+    let profiles = (!paths.isolated).then(|| profiles_to_check(dirs::document_dir()));
     left_note_in(paths, r, why, stays, profiles.as_deref())
+}
+
+/// Every profile that may load a script, also of a PowerShell that is no longer
+/// on PATH. `docs` is the user's documents folder.
+fn profiles_to_check(docs: Option<PathBuf>) -> Vec<Profile> {
+    let mut all: Vec<Profile> = profiles_here().into_iter().map(|(p, _)| p).collect();
+    if let (true, Some(docs)) = (cfg!(windows), docs) {
+        all.extend(powershells(&docs).map(|(_, file)| Profile {
+            family: Family::PowerShell,
+            file,
+        }));
+    }
+    all
+}
+
+/// Both PowerShells and their profiles.
+fn powershells(docs: &Path) -> [(&'static str, PathBuf); 2] {
+    [("powershell", "WindowsPowerShell"), ("pwsh", "PowerShell")]
+        .map(|(exe, dir)| (exe, docs.join(dir).join("profile.ps1")))
 }
 
 /// [`left_note`] with these `profiles`. Without any, every script may be loaded.
@@ -585,13 +603,9 @@ fn profiles_here() -> Vec<(Profile, Allowed)> {
     let mut add = |family, file, allowed: Allowed| out.push((Profile { family, file }, allowed));
     if cfg!(windows) {
         if let Some(docs) = dirs::document_dir() {
-            for (exe, dir) in [("powershell", "WindowsPowerShell"), ("pwsh", "PowerShell")] {
+            for (exe, file) in powershells(&docs) {
                 if which(exe).is_some() {
-                    add(
-                        Family::PowerShell,
-                        docs.join(dir).join("profile.ps1"),
-                        Box::new(move || scripts_allowed(exe)),
-                    );
+                    add(Family::PowerShell, file, Box::new(move || scripts_allowed(exe)));
                 }
             }
         }
