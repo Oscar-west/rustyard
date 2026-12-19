@@ -572,9 +572,10 @@ fn a_note_on_a_profile_alone_says_no_name_is_left() {
         fs::write(&profile, &latin1).unwrap();
         let why = write(&paths, &takeovers(&paths), &profiles).expect_err("the profile is not UTF-8");
 
-        let note = left_note(&paths, &eza, &why, true);
+        let (left, note) = left_note(&paths, &eza, &why, true);
 
         let case = format!("others: {others}: {note}");
+        assert!(!left, "{case}");
         assert!(note.contains("No old name of eza is left"), "{case}");
         assert!(note.contains(&profile.display().to_string()), "{case}");
         assert!(!note.contains("An old name may be left"), "{case}");
@@ -594,7 +595,8 @@ fn only_a_rustyard_that_stays_is_to_be_opened_again() {
     let why = Error::new("in use");
 
     for stays in [true, false] {
-        let note = left_note(&paths, &eza, &why, stays);
+        let (left, note) = left_note(&paths, &eza, &why, stays);
+        assert!(left, "{note}");
         assert_eq!(note.contains("open Rustyard again"), stays, "{note}");
         let by_hand = format!(
             "remove Rustyard's lines for eza from {} yourself",

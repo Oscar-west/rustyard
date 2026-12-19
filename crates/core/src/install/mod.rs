@@ -415,7 +415,7 @@ pub struct Removal {
 
 pub fn uninstall(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> {
     let mut out = remove(r, paths, interactive)?;
-    let note = give_back_names(r, paths, true);
+    let (_, note) = give_back_names(r, paths, true);
     out.message = [out.message, note]
         .into_iter()
         .flatten()
@@ -471,18 +471,24 @@ pub fn remove(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> 
 }
 
 /// Give back the old names of the removed `r`. The app is gone either way, so
-/// a name left behind is only a note. Whether Rustyard itself `stays`, and can
-/// try again.
-pub fn give_back_names(r: &Receipt, paths: &Paths, stays: bool) -> Option<String> {
-    let left = |why| crate::replace::left_note(paths, r, &why, stays);
+/// this never fails: whether a name may be left, and what to say. Rustyard
+/// itself `stays` or not, and can then try again.
+pub fn give_back_names(r: &Receipt, paths: &Paths, stays: bool) -> (bool, Option<String>) {
     // `sync` removes no name while a receipt is unreadable, so take out only
     // this app's names, or they would open the removed program.
-    if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
-        crate::replace::release(paths, r).map_or_else(|why| Some(left(why)), |changed| changed.then_some(note))
+    let done = if let Some(note) = crate::replace::uninstall_note(paths, &r.name) {
+        crate::replace::release(paths, r).map(|changed| changed.then_some(note))
     } else if !r.replaces.is_empty() || crate::replace::behind(paths) {
-        crate::replace::sync(paths).err().map(left)
+        crate::replace::sync(paths).map(|_| None)
     } else {
-        None
+        Ok(None)
+    };
+    match done {
+        Ok(note) => (false, note),
+        Err(why) => {
+            let (left, note) = crate::replace::left_note(paths, r, &why, stays);
+            (left, Some(note))
+        }
     }
 }
 

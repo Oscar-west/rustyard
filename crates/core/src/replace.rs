@@ -228,9 +228,9 @@ pub(crate) fn uninstall_note(paths: &Paths, app_name: &str) -> Option<String> {
 }
 
 /// What uninstalling `r` says when a script or a profile could not be changed.
-/// Whether Rustyard `stays`: its next start tries again, but only when it sees
-/// a difference.
-pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) -> String {
+/// Rustyard itself `stays` or not: its next start tries again, but only when it
+/// sees a difference. With whether an old name may be left.
+pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) -> (bool, String) {
     let unreadable = unreadable_names(paths);
     let (gone, others) = (gone(paths, r), takeovers(paths));
     let (mut with_names, mut unknown) = (Vec::new(), Vec::new());
@@ -253,7 +253,8 @@ pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) ->
     }
     // A script that does not open now is out of date once it does.
     let differs = behind(paths) || (unreadable.is_none() && unknown.iter().any(|f| f.is_file()));
-    let mut note = if differs || !with_names.is_empty() || !unknown.is_empty() {
+    let left = differs || !with_names.is_empty() || !unknown.is_empty();
+    let mut note = if left {
         format!("An old name may be left in new terminals: {why}.")
     } else {
         format!(
@@ -290,7 +291,7 @@ pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) ->
     {
         note += &format!(" When nothing blocks that file, {todo}.");
     }
-    note
+    (left, note)
 }
 
 /// The start of a sentence on which receipts could not be read, if any.

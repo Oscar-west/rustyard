@@ -151,6 +151,7 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
         }
         SelfCommand::Uninstall { apps } => {
             let mut failed = 0;
+            let mut names_left = false;
             if apps {
                 let mut gone = Vec::new();
                 for r in receipts::load_all(&paths) {
@@ -172,15 +173,25 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
                     }
                 }
                 // Last, as no later start of Rustyard repairs what is left.
-                for m in gone.iter().filter_map(|r| install::give_back_names(r, &paths, false)) {
-                    println!("{m}");
+                for r in gone {
+                    let (left, note) = install::give_back_names(&r, &paths, false);
+                    names_left |= left;
+                    if let Some(m) = note {
+                        println!("{m}");
+                    }
                 }
             }
             for s in self_install::uninstall(&paths)? {
                 println!("{s}");
             }
-            if failed > 0 {
-                bail!("{failed} app(s) could not be uninstalled; see above.");
+            let apps = (failed > 0).then(|| format!("{failed} app(s) could not be uninstalled"));
+            let names = names_left.then(|| "some old names may be left".to_string());
+            if let Some(why) = [apps, names]
+                .into_iter()
+                .flatten()
+                .reduce(|a, b| format!("{a}, and {b}"))
+            {
+                bail!("{why}; see above.");
             }
         }
     }
