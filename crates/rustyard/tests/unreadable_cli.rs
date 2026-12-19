@@ -83,15 +83,20 @@ impl Home {
 
     /// eza as `manager` installed it, with `ls` opening its old program.
     fn takeover(&self, manager: &str) {
-        let receipt = receipt("eza", manager);
+        self.takeover_by("eza", manager, "redirect", "eza-old-name");
+    }
+
+    /// `id` as `manager` installed it, with `ls` taken over by `program`.
+    fn takeover_by(&self, id: &str, manager: &str, mode: &str, program: &str) {
+        let receipt = receipt(id, manager);
         self.write(
-            "receipts/eza.toml",
-            &format!("{receipt}\n[[replaces]]\ncommand = \"ls\"\nmode = \"redirect\"\nprogram = \"eza-old-name\"\n"),
+            &format!("receipts/{id}.toml"),
+            &format!("{receipt}\n[[replaces]]\ncommand = \"ls\"\nmode = \"{mode}\"\nprogram = \"{program}\"\n"),
         );
         // Any command brings the script in line with the receipts.
         let out = self.run(&["list"]);
         assert!(out.status.success(), "{}", said(&out));
-        assert!(self.script().contains("eza-old-name"), "{}", self.script());
+        assert!(self.script().contains(program), "{}", self.script());
     }
 
     fn script_file(&self) -> PathBuf {
@@ -203,10 +208,9 @@ fn assert_stubbed_update(home: &Home, out: &Output) {
 }
 
 #[test]
-fn an_update_beside_an_unreadable_receipt_succeeds_with_a_warning() {
+fn an_update_beside_an_unreadable_receipt_moves_the_old_names_without_a_warning() {
     let home = Home::new("update-garbage", "cargo");
     home.takeover("cargo");
-    let before = home.script();
     home.write("receipts/other.toml", GARBAGE);
 
     let out = home.run(&["update", "eza", "--yes"]);
@@ -214,12 +218,33 @@ fn an_update_beside_an_unreadable_receipt_succeeds_with_a_warning() {
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert_stubbed_update(&home, &out);
     home.assert_updated();
-    let warning = format!("warning: {NOTE}");
-    let err = stderr(&out);
-    let line = err.lines().find(|l| l.starts_with(&warning));
-    assert!(line.is_some_and(|l| l.contains("other.toml")), "{}", said(&out));
-    assert!(!stdout(&out).contains(NOTE), "{}", said(&out));
-    assert_eq!(home.script(), before, "nothing moves until every receipt reads");
+    assert!(!said(&out).contains(NOTE), "{}", said(&out));
+    home.assert_script_moved();
+}
+
+/// The app was installed again over its own damaged receipt, so the new one
+/// does not know that `ls` opens it. A package has no path of its own: its
+/// command is the registry's first binary (`btm` for bottom), or the id.
+#[test]
+fn an_uninstall_beside_an_unreadable_receipt_gives_back_names_its_receipt_does_not_have() {
+    for (id, program) in [("eza", "eza"), ("bottom", "btm"), ("not-listed", "not-listed")] {
+        for mode in ["redirect", "retire"] {
+            for args in [&["uninstall", id, "--yes"][..], &["self", "uninstall", "--apps"]] {
+                let home = Home::new("uninstall-unknown", "cargo");
+                home.takeover_by(id, "cargo", mode, program);
+                home.write(&format!("receipts/{id}.toml"), &receipt(id, "cargo"));
+                home.write("receipts/other.toml", GARBAGE);
+
+                let out = home.run(args);
+
+                let case = format!("{args:?}, {id}, {mode}: {}", said(&out));
+                assert_eq!(out.status.code(), Some(0), "{case}");
+                assert_eq!(home.calls(), [format!("uninstall {id}")], "{case}");
+                assert!(!home.script_file().exists(), "{case}\n{}", home.script());
+                assert!(stdout(&out).contains("could not be read (other.toml)"), "{case}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -456,10 +481,9 @@ fn mcp_does_not_update_a_cargo_app() {
 // Rustyard does not offer it there, and a direct download needs the network.
 #[cfg(unix)]
 #[test]
-fn mcp_update_beside_an_unreadable_receipt_succeeds_with_a_note() {
+fn mcp_update_beside_an_unreadable_receipt_moves_the_old_names_without_a_note() {
     let home = Home::new("mcp-garbage", "brew");
     home.takeover("homebrew");
-    let before = home.script();
     home.write("receipts/other.toml", GARBAGE);
 
     let result = mcp_update(&home);
@@ -467,11 +491,11 @@ fn mcp_update_beside_an_unreadable_receipt_succeeds_with_a_note() {
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(home.calls(), ["upgrade eza", "list --versions eza"], "{result}");
     home.assert_updated();
-    let note = result["structuredContent"]["note"].as_str().expect("a note");
-    assert!(note.contains(NOTE) && note.contains("other.toml"), "{note}");
+    let data = result["structuredContent"].as_object().unwrap();
+    assert_eq!(data.get("note"), Some(&Value::Null), "{result}");
     let text = result["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains(note), "{text}");
-    assert_eq!(home.script(), before, "nothing moves until every receipt reads");
+    assert!(!text.contains(NOTE), "{text}");
+    home.assert_script_moved();
 }
 
 #[cfg(unix)]

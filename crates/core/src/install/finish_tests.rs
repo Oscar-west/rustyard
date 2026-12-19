@@ -1,5 +1,5 @@
-//! Once the app is on disk, an unreadable receipt of another app is a note
-//! on a finished install, never a failed one.
+//! Once the app is on disk, an unreadable receipt of another app never fails
+//! the install. Old names that could not be moved are a note on a finished one.
 
 use super::*;
 use crate::manifest::Manifest;
@@ -64,7 +64,6 @@ fn installed_before(paths: &Paths) {
 fn an_unreadable_other_receipt_does_not_fail_a_finished_update() {
     let (_home, paths) = paths_in("finish-unreadable");
     installed_before(&paths);
-    let before = script(&paths);
     fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
 
     let done = finish(&paths, receipt(&paths, "2.0.0", "new-tool"), &app())
@@ -78,10 +77,12 @@ fn an_unreadable_other_receipt_does_not_fail_a_finished_update() {
         "the saved takeover must follow the program: {:?}",
         saved.replaces
     );
-    let note = done.note.expect("the old names were left behind, which must be said");
-    assert!(note.contains("could not be read"), "note: {note}");
-    assert!(note.contains("other.toml"), "note: {note}");
-    assert_eq!(script(&paths), before, "nothing changes until every receipt reads");
+    let script = script(&paths);
+    assert!(
+        script.contains("new-tool") && !script.contains("old-tool"),
+        "script: {script}"
+    );
+    assert_eq!(done.note, None, "nothing was left behind");
 }
 
 #[test]
@@ -106,20 +107,32 @@ fn a_finished_update_moves_the_old_names_to_the_new_program() {
 fn a_failed_sync_does_not_fail_a_finished_update() {
     let (_home, paths) = paths_in("finish-sync-fails");
     installed_before(&paths);
+    assert_eq!(replace::unreadable_note(&paths), None, "every receipt must read here");
+    assert_a_failed_sync_is_a_note(&paths);
+}
+
+#[test]
+fn a_failed_sync_beside_an_unreadable_receipt_does_not_fail_a_finished_update() {
+    let (_home, paths) = paths_in("finish-sync-fails-unreadable");
+    installed_before(&paths);
+    fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+    assert_a_failed_sync_is_a_note(&paths);
+}
+
+fn assert_a_failed_sync_is_a_note(paths: &Paths) {
     // A file cannot replace a directory with something in it, on any platform.
     let name = if cfg!(windows) { "replace.ps1" } else { "replace.sh" };
     let in_the_way = paths.data.join(name);
     fs::remove_file(&in_the_way).unwrap();
     fs::create_dir(&in_the_way).unwrap();
     fs::write(in_the_way.join("keep"), "").unwrap();
-    assert_eq!(replace::unreadable_note(&paths), None, "every receipt must read here");
-    assert!(replace::sync(&paths).is_err(), "sync itself must fail here");
+    assert!(replace::sync(paths).is_err(), "sync itself must fail here");
 
-    let done = finish(&paths, receipt(&paths, "2.0.0", "new-tool"), &app())
+    let done = finish(paths, receipt(paths, "2.0.0", "new-tool"), &app())
         .expect("the app is on disk and its receipt is saved, so the update did not fail");
 
     assert_eq!(done.receipt.version, "2.0.0");
-    let saved = receipts::load(&paths, "tool").unwrap();
+    let saved = receipts::load(paths, "tool").unwrap();
     assert_eq!(saved.version, "2.0.0");
     assert!(
         saved.replaces[0].program.contains("new-tool"),
