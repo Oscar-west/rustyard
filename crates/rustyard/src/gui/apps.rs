@@ -22,7 +22,7 @@ fn wide<'a>(label: impl text::IntoFragment<'a>, style: ButtonStyle) -> iced::wid
 const CARD_HEIGHT: f32 = 272.0;
 const CARD_MIN: f32 = 280.0;
 const GAP: f32 = 18.0;
-/// The size and line height of the name and the "for X." line.
+/// The size and line height of the name and, where it fits, the "for X." line.
 const HEADING_SIZE: f32 = 21.0;
 const HEADING_LINE: f32 = 1.2;
 
@@ -76,9 +76,29 @@ fn fit_line(s: &str, room: f32) -> String {
     clip(s, n)
 }
 
-/// The line of a card on the programs `old` it is for, and its text size.
+/// The smallest a card's "for X." line gets. A name as wide as the whole line
+/// then still fits beside its [`fit_box`].
+const FOR_SIZE_MIN: f32 = 14.0;
+
+/// The line of a card on the programs `old` it is for, and its text size:
+/// smaller where the first one would be cut, as that is what people look for.
 fn for_line(old: &str, room: f32) -> (String, f32) {
-    (fit_line(&format!("for {old}."), room), HEADING_SIZE)
+    let first = old.split(", ").next().unwrap_or(old);
+    let one = first == old;
+    let must = format!("for {first}{}", if one { "" } else { "…" });
+    let size = (HEADING_SIZE * room / heading_width(&must))
+        .floor()
+        .clamp(FOR_SIZE_MIN, HEADING_SIZE);
+    // Text is as much narrower as it is smaller.
+    let room = room * HEADING_SIZE / size;
+    let whole = format!("for {old}.");
+    // The full stop is the first to go.
+    let line = if one && heading_width(&whole) > room {
+        must
+    } else {
+        whole
+    };
+    (fit_line(&line, room), size)
 }
 
 /// How strongly a card's pixel top shows: five steps by how much of the
@@ -109,8 +129,8 @@ pub(super) fn grid<'a>(cards: Vec<Element<'a, Message>>, cols: usize) -> Element
 }
 
 /// Room kept for a [`fit_box`] and the space before it on a card's line:
-/// "Partial" takes about 70, the space 8.
-const FIT_WIDTH: f32 = 80.0;
+/// "Partial" takes 70.1, the space 8.
+const FIT_WIDTH: f32 = 78.5;
 
 /// "Direct" or "Partial" in an outlined box, as on a card of the website.
 fn fit_box<'a>(rel: Relation) -> Element<'a, Message> {
@@ -1831,7 +1851,7 @@ mod tests {
         assert_eq!(for_line("Vim", room), ("for Vim.".into(), HEADING_SIZE));
         assert_eq!(for_line("pip, Poetry", room), ("for pip, Poetry.".into(), HEADING_SIZE));
         // Without its full stop it fits at full size.
-        assert_eq!(for_line("PowerPoint", room), ("for PowerPoint".into(), HEADING_SIZE));
+        assert_eq!(for_line("Quick Share", room), ("for Quick Share".into(), HEADING_SIZE));
         // The programs after the first may be cut instead.
         let (shown, size) = for_line("grep, The Silver Searcher, ack", room);
         assert!(shown.starts_with("for grep, The") && shown.ends_with('…'), "{shown}");
