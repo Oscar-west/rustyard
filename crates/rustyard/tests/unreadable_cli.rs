@@ -372,6 +372,61 @@ fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
     assert!(!stdout(&out).contains("old name may be left"), "{}", said(&out));
 }
 
+/// `rustyard self uninstall --apps | head -1`: a closed output ends Rustyard at
+/// the next line it prints, which must not be between an app and its names.
+#[test]
+fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
+    for damaged in [false, true] {
+        let home = Home::new("self-closed", "cargo");
+        home.takeover("cargo");
+        home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+        if damaged {
+            home.write("receipts/other.toml", GARBAGE);
+        }
+        let mut child = home
+            .command(&["self", "uninstall", "--apps"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        child.wait().unwrap();
+
+        assert_eq!(
+            home.calls(),
+            ["uninstall eza", "uninstall ripgrep"],
+            "damaged: {damaged}"
+        );
+        assert!(!home.script_file().exists(), "damaged: {damaged}: {}", home.script());
+    }
+}
+
+/// Every app's uninstall finds the same script in use.
+#[cfg(windows)]
+#[test]
+fn uninstalling_every_app_says_the_same_only_once() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = Home::new("self-once", "cargo");
+    home.takeover("cargo");
+    for id in ["bat", "fd", "ripgrep"] {
+        home.write(&format!("receipts/{id}.toml"), &receipt(id, "cargo"));
+    }
+    // Others may read it, not change it.
+    let mut open = std::fs::OpenOptions::new();
+    let held = open.read(true).share_mode(1).open(home.script_file()).unwrap();
+
+    let out = home.run(&["self", "uninstall", "--apps"]);
+
+    drop(held);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let text = stdout(&out);
+    let notes: Vec<&str> = text.lines().filter(|l| l.contains("old name may be left")).collect();
+    let once: std::collections::BTreeSet<&str> = notes.iter().copied().collect();
+    assert!(notes.iter().any(|n| n.contains("lines for eza")), "{}", said(&out));
+    assert_eq!(notes.len(), once.len(), "{}", said(&out));
+}
+
 /// A script that still opens eza for `ls`, after eza's receipt went away.
 /// Another app is installed, which has taken over nothing.
 fn home_with_a_leftover_script(tag: &str) -> Home {
