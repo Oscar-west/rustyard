@@ -70,6 +70,18 @@ impl Home {
         }
     }
 
+    /// Has the stub for Cargo do `more` before it succeeds.
+    fn extend_stub(&self, more: &str) {
+        let (file, end) = if cfg!(windows) {
+            ("stubs/cargo.cmd", "exit /b 0\r\n")
+        } else {
+            ("stubs/cargo", "exit 0\n")
+        };
+        let rest = self.read(file);
+        let rest = rest.strip_suffix(end).expect("the stub succeeds");
+        self.write(file, &format!("{rest}{more}{end}"));
+    }
+
     fn stubs(&self) -> PathBuf {
         self.0.join("stubs")
     }
@@ -345,22 +357,11 @@ fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
     std::fs::remove_file(&script).unwrap();
     std::fs::create_dir(&script).unwrap();
     std::fs::write(script.join("keep"), "").unwrap();
-    let stub = if cfg!(windows) {
-        "stubs/cargo.cmd"
+    home.extend_stub(if cfg!(windows) {
+        "if \"%~2\"==\"ripgrep\" rmdir /s /q \"%~dp0..\\replace.ps1\"\r\n"
     } else {
-        "stubs/cargo"
-    };
-    let free = if cfg!(windows) {
-        "if \"%~2\"==\"ripgrep\" rmdir /s /q \"%~dp0..\\replace.ps1\"\r\nexit /b 0\r\n"
-    } else {
-        "if [ \"$2\" = ripgrep ]; then /bin/rm -r \"${0%/*}/../replace.sh\"; fi\nexit 0\n"
-    };
-    let rest = home.read(stub);
-    let rest = rest
-        .trim_end()
-        .strip_suffix("exit /b 0")
-        .or(rest.trim_end().strip_suffix("exit 0"));
-    home.write(stub, &format!("{}{free}", rest.unwrap()));
+        "if [ \"$2\" = ripgrep ]; then /bin/rm -r \"${0%/*}/../replace.sh\"; fi\n"
+    });
 
     let out = home.run(&["self", "uninstall", "--apps"]);
 
@@ -400,6 +401,90 @@ fn uninstalling_every_app_gives_the_names_back_before_it_prints() {
         );
         assert!(!home.script_file().exists(), "damaged: {damaged}: {}", home.script());
     }
+}
+
+/// Ended (Ctrl+C, a closed terminal) while it uninstalls the second app.
+#[test]
+fn uninstalling_every_app_says_at_once_what_is_gone() {
+    let home = Home::new("self-midway", "cargo");
+    home.takeover("cargo");
+    home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+    // Waits with ripgrep until the test says go.
+    home.extend_stub(if cfg!(windows) {
+        ":w\r\nif \"%~2\"==\"ripgrep\" if not exist \"%~dp0go\" goto w\r\n"
+    } else {
+        "while [ \"$2\" = ripgrep ] && [ ! -e \"${0%/*}/go\" ]; do :; done\n"
+    });
+    let mut child = home
+        .command(&["self", "uninstall", "--apps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !home.calls().contains(&"uninstall ripgrep".to_string()) {
+        assert!(start.elapsed() < DEADLINE);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let names_left = home.script_file().exists();
+    child.kill().unwrap();
+    home.write("stubs/go", "");
+    let out = child.wait_with_output().unwrap();
+
+    assert!(!names_left, "{}", said(&out));
+    assert!(!home.0.join("receipts/eza.toml").exists());
+    assert!(stdout(&out).contains("eza uninstalled"), "{}", said(&out));
+}
+
+/// The first app cannot be uninstalled, and nobody reads why.
+#[test]
+fn uninstalling_every_app_goes_on_when_its_errors_are_not_read() {
+    let home = Home::new("self-no-stderr", "cargo");
+    home.takeover("cargo");
+    // Only Cargo is on PATH.
+    home.write("receipts/bat.toml", &receipt("bat", "homebrew"));
+    home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+    let mut child = home
+        .command(&["self", "uninstall", "--apps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    child.wait().unwrap();
+
+    assert!(home.0.join("receipts/bat.toml").exists());
+    assert_eq!(home.calls(), ["uninstall eza", "uninstall ripgrep"]);
+    assert!(!home.script_file().exists(), "{}", home.script());
+}
+
+/// The first try takes the names out of one script and cannot read the other.
+/// The second finds nothing left to take out, but the receipt is still damaged.
+#[test]
+fn a_second_try_still_tells_of_a_damaged_receipt() {
+    let home = Home::new("self-again-damaged", "cargo");
+    home.takeover("cargo");
+    home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
+    home.write("receipts/other.toml", GARBAGE);
+    let other = if cfg!(windows) { "replace.sh" } else { "replace.ps1" };
+    std::fs::create_dir(home.0.join(other)).unwrap();
+    home.extend_stub(if cfg!(windows) {
+        "if \"%~2\"==\"ripgrep\" rmdir \"%~dp0..\\replace.sh\"\r\n"
+    } else {
+        "if [ \"$2\" = ripgrep ]; then /bin/rmdir \"${0%/*}/../replace.ps1\"; fi\n"
+    });
+
+    let out = home.run(&["self", "uninstall", "--apps"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(!home.script_file().exists() && !home.0.join(other).exists());
+    assert!(
+        stdout(&out).contains("other.toml") && stdout(&out).contains("only the old names of eza were given back"),
+        "{}",
+        said(&out)
+    );
 }
 
 /// Every app's uninstall finds the same script in use.

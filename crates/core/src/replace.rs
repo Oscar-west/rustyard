@@ -294,6 +294,12 @@ pub(crate) fn left_note(paths: &Paths, r: &Receipt, why: &Error, stays: bool) ->
     (left, note)
 }
 
+/// [`left_note`] for these `profiles`, or for ones it does not know.
+#[cfg(test)]
+fn left_note_in(paths: &Paths, r: &Receipt, why: &Error, stays: bool, _profiles: Option<&[Profile]>) -> (bool, String) {
+    left_note(paths, r, why, stays)
+}
+
 /// The start of a sentence on which receipts could not be read, if any.
 fn unreadable_names(paths: &Paths) -> Option<String> {
     let files = receipts::unreadable(paths);
