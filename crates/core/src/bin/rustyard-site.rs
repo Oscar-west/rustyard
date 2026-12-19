@@ -15,7 +15,7 @@ use rustyard_core::manifest::{Kind, Relation, Source};
 use rustyard_core::pkgmgr::Manager;
 use rustyard_core::platform::{Arch, Os, Platform};
 use rustyard_core::receipts::Verification;
-use rustyard_core::registry::{App, FEATURED, Incumbent, Index};
+use rustyard_core::registry::{App, FEATURED, Incumbent, Index, rust_step};
 use rustyard_core::{self_update, version};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -566,6 +566,9 @@ fn icon(name: &str) -> String {
         }
         "arrow" => r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#,
         "download" => r#"<path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/>"#,
+        "heart" => {
+            r#"<path class="fill" d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/>"#
+        }
         _ => r#"<circle cx="12" cy="12" r="3"/>"#,
     };
     format!(r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true">{paths}</svg>"#)
@@ -971,7 +974,7 @@ GET {api}/v1/apps/ripgrep</code></pre>
 <li>An agent that notices an old tool in a project, finds what replaces it and offers to install it with <code>rustyard mcp</code>.</li>
 <li>A Linux distribution or launcher that offers Rust software from the same catalog.</li>
 </ul>
-<p>Built something? <a {TO_REPO} href="{REPO}/issues/new">Tell us in an issue</a> and we will link to it.</p>
+<p>Built something? <a {TO_REPO} href="{REPO}/discussions/categories/show-and-tell">Share it in Show and tell</a> and we will link to it.</p>
 <h2 id="badge">For app makers</h2>
 <p>Every app's page here has a <strong>Listed on Rustyard</strong> badge to copy into its README, linking to that page:</p>
 <p><img src="{badge}" width="116" height="20" alt="Listed on Rustyard"></p>
@@ -1495,24 +1498,14 @@ fn os_keys(app: &App) -> String {
 }
 
 fn card(index: &Index, app: &App) -> String {
-    let all_direct = app
-        .manifest
-        .alternatives_to
-        .iter()
-        .all(|a| a.relation() == Relation::Direct);
-    card_replacing(app, &replaces(index, app), all_direct)
+    let direct = app.manifest.overall_relation() == Relation::Direct;
+    card_replacing(app, &replaces(index, app), direct)
 }
 
 /// How strongly a card's pixel top is coloured: five steps by how much of
 /// the app's code is Rust, so the more Rust, the more orange.
-fn rust_shade(percent: u8) -> &'static str {
-    match percent {
-        95.. => "rust-5",
-        85..=94 => "rust-4",
-        70..=84 => "rust-3",
-        50..=69 => "rust-2",
-        _ => "rust-1",
-    }
+fn rust_shade(percent: u8) -> String {
+    format!("rust-{}", rust_step(percent))
 }
 
 /// A release tag as a card shows it: "v1.2.3" for a plain version, and the
@@ -1527,8 +1520,9 @@ fn card_version(tag: &str) -> String {
     }
 }
 
-/// A card that names `old` as what the app is for, with how closely it
-/// replaces them. crates/site-web swaps the names in `<s>` for the one a search
+/// A card that names `old` as what the app is for and, on the same line, how
+/// closely it replaces them: away from the share of Rust, which it says
+/// nothing about. crates/site-web swaps the names in `<s>` for the one a search
 /// matched and marks it partial or not, and the stylesheet shows the Direct
 /// or Partial badge to match.
 fn card_replacing(app: &App, old: &[String], direct: bool) -> String {
@@ -1546,7 +1540,7 @@ fn card_replacing(app: &App, old: &[String], direct: bool) -> String {
         .map(|v| format!(r#"<span class="ver">{}</span>"#, esc(&card_version(v))))
         .unwrap_or_default();
     format!(
-        r#"<a class="card {dissolve}" href="/apps/{id}/" data-id="{id}" data-stars="{n}" data-updated="{updated}" data-name="{sort}" data-os="{os}" data-category="{cat}"><span class="card-top">{tile}{fit}</span><span class="what"><strong>{name}{flag}</strong><span class="for">for {struck}{old}</s>.</span><span class="about">{about}</span></span><span class="meta">{stars}{rust}{ver}</span></a>
+        r#"<a class="card {dissolve}" href="/apps/{id}/" data-id="{id}" data-stars="{n}" data-updated="{updated}" data-name="{sort}" data-os="{os}" data-category="{cat}"><span class="card-top">{tile}</span><span class="what"><strong>{name}{flag}</strong><span class="for">for {struck}{old}</s>. {fit}</span><span class="about">{about}</span></span><span class="meta">{stars}{rust}{ver}</span></a>
 "#,
         dissolve = rust_shade(app.meta.rust_percent),
         id = esc(app.id()),
@@ -2188,6 +2182,31 @@ fn star_rustyard(app: &App) -> String {
     )
 }
 
+/// Where to give money to the project, from its funding file: the first
+/// link as a button, the others beside it. Empty when it lists none.
+fn donate(app: &App) -> String {
+    let mut links = app.funding();
+    let Some(first) = links.next() else {
+        return String::new();
+    };
+    let mut out = format!(
+        "<section class=\"panel donate\"><h2>Support {}</h2><p>Donations go to the project, not to Rustyard.</p>\
+         <p class=\"give\"><a class=\"button quiet\" href=\"{}\" rel=\"noopener\">{}Donate on {}</a></p>",
+        esc(&app.manifest.name),
+        esc(&first.url),
+        icon("heart"),
+        esc(&first.label)
+    );
+    let rest: Vec<String> = links
+        .map(|l| format!(r#"<a href="{}" rel="noopener">{}</a>"#, esc(&l.url), esc(&l.label)))
+        .collect();
+    if !rest.is_empty() {
+        let _ = write!(out, "<p class=\"more\">Also on {}</p>", rest.join(" · "));
+    }
+    out.push_str("</section>\n");
+    out
+}
+
 enum Route {
     Download { plan: Box<Plan>, emulated: bool },
     Packages(Vec<(Manager, String)>),
@@ -2548,6 +2567,7 @@ fn app_page(index: &Index, app: &App) -> String {
         }
     }
     aside.push_str("</dl></section>\n");
+    aside.push_str(&donate(app));
     aside.push_str(&star_rustyard(app));
     aside.push_str("</aside>\n");
     if let Some(note) = app.unofficial_note() {
@@ -3008,6 +3028,7 @@ fn pages(index: &Index) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustyard_core::manifest::Alternative;
     use rustyard_core::registry::bundled;
     use rustyard_core::search;
 
@@ -3377,6 +3398,74 @@ mod tests {
         assert!(
             (20_441..20_448).any(|day| ids(day) != today),
             "the picks change over a week"
+        );
+    }
+
+    /// A card for an app with `percent` Rust that replaces one program.
+    fn card_with(percent: u8, relation: Relation) -> String {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let mut app = index.apps.remove(0);
+        app.meta.rust_percent = percent;
+        app.manifest.alternatives_to = vec![Alternative::Detailed {
+            name: "Some Program".into(),
+            relation,
+            notes: None,
+            compared_on: None,
+            checked: None,
+        }];
+        card(&index, &app)
+    }
+
+    #[test]
+    fn a_cards_art_follows_its_rust_and_its_label_what_it_replaces() {
+        const DIRECT: &str = "for <s>Some Program</s>.";
+        const PARTIAL: &str = r#"for <s class="partial">Some Program</s>."#;
+        for (percent, relation, art, label) in [
+            (94, Relation::Direct, "rust-4", DIRECT),
+            (99, Relation::Partial, "rust-5", PARTIAL),
+            (99, Relation::Direct, "rust-5", DIRECT),
+            (94, Relation::Partial, "rust-4", PARTIAL),
+        ] {
+            let html = card_with(percent, relation);
+            let case = format!("{percent}% {relation:?}: {html}");
+            assert!(html.starts_with(&format!(r#"<a class="card {art}""#)), "{case}");
+            assert!(html.contains(&format!("<span>{percent}% Rust</span>")), "{case}");
+            assert!(html.contains(label), "{case}");
+        }
+    }
+
+    #[test]
+    fn the_fit_badge_stands_beside_the_program_it_is_about() {
+        let html = card_with(99, Relation::Partial);
+        let part = |from: &str, to: &str| {
+            let rest = html.split(from).nth(1).unwrap_or_else(|| panic!("{from}: {html}"));
+            rest.split(to).next().unwrap().to_string()
+        };
+        let top = part(r#"<span class="card-top">"#, r#"<span class="what">"#);
+        let line = part(r#"<span class="for">"#, r#"<span class="about">"#);
+        let meta = part(r#"<span class="meta">"#, "</a>");
+        assert!(
+            line.contains(r#"</s>. <span class="fit direct""#) && line.contains(r#"<span class="fit partial""#),
+            "{line}"
+        );
+        assert!(!top.contains("fit "), "{top}");
+        assert!(!meta.contains("fit "), "{meta}");
+    }
+
+    #[test]
+    fn an_alternatives_page_labels_a_card_for_its_own_program() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let pages = pages(&index);
+        let card_on = |path: &str| {
+            let (_, html) = pages.iter().find(|(p, _)| p == path).unwrap();
+            let end = html.split(r#"data-id="wezterm""#).nth(1).expect("WezTerm is listed");
+            end.split("</a>").next().unwrap().to_string()
+        };
+        assert!(card_on("alternatives/terminal/").contains("for <s>"));
+        assert!(card_on("alternatives/tmux/").contains(r#"for <s class="partial">"#));
+        assert!(
+            card(&index, index.app("wezterm").unwrap()).contains(r#"for <s class="partial">"#),
+            "partial overall, because it is for one of them"
         );
     }
 
@@ -3946,6 +4035,41 @@ mod tests {
         app.manifest.kind = Kind::Library;
         let html = app_page(&index, index.app("ripgrep").unwrap());
         assert!(!html.contains("class=\"block sources\""));
+    }
+
+    #[test]
+    fn app_pages_link_to_the_project_s_own_donation_pages() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let id = index.apps[0].id().to_string();
+        let page = |index: &Index| {
+            pages(index)
+                .into_iter()
+                .find(|(p, _)| *p == format!("apps/{id}/"))
+                .unwrap()
+                .1
+        };
+        index.apps[0].meta.funding.clear();
+        assert!(!page(&index).contains("class=\"panel donate\""));
+
+        index.apps[0].meta.funding =
+            rustyard_core::funding::parse("github: maker\nliberapay: maker\ncustom: [\"https://paypal.me/maker\"]\n");
+        index.apps[0].meta.funding.push(rustyard_core::funding::Link {
+            label: "Sneaky".into(),
+            url: "javascript:alert(1)".into(),
+        });
+        let html = page(&index);
+        let name = esc(&index.apps[0].manifest.name);
+        assert!(html.contains(&format!("<h2>Support {name}</h2>")), "{html}");
+        assert!(html.contains("Donations go to the project, not to Rustyard."));
+        assert!(html.contains(r#"<a class="button quiet" href="https://github.com/sponsors/maker" rel="noopener">"#));
+        assert!(html.contains("</svg>Donate on GitHub Sponsors</a>"));
+        assert!(html.contains(
+            r#"Also on <a href="https://liberapay.com/maker" rel="noopener">Liberapay</a> · <a href="https://paypal.me/maker" rel="noopener">PayPal</a>"#
+        ));
+        assert!(!html.contains("Sneaky") && !html.contains("javascript:"));
+        // Not on the catalogue cards.
+        let (_, home) = pages(&index).into_iter().find(|(p, _)| p.is_empty()).unwrap();
+        assert!(!home.contains("sponsors/maker"));
     }
 
     #[test]
