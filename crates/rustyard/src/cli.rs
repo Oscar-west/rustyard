@@ -153,26 +153,29 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
             let mut failed = 0;
             let mut names_left = false;
             if apps {
-                // Printed last: a closed output ends Rustyard, which must not
-                // be before the names are given back.
-                let (mut lines, mut notes, mut again) = (Vec::new(), Vec::new(), Vec::new());
+                // `println!` ends Rustyard when the output is closed, which must
+                // not be before every app and its names are gone.
+                let say = |line: String| drop(writeln!(std::io::stdout(), "{line}"));
+                let (mut notes, mut again) = (Vec::new(), Vec::new());
                 for r in receipts::load_all(&paths) {
                     match install::remove(&r, &paths, true) {
                         Ok(out) => {
-                            lines.push(format!("{} uninstalled ({} items removed).", r.name, out.removed.len()));
+                            match install::give_back_names(&r, &paths, false) {
+                                (true, _) => again.push(r.clone()),
+                                (false, note) => notes.extend(note),
+                            }
+                            say(format!("{} uninstalled ({} items removed).", r.name, out.removed.len()));
                             for k in out.kept {
                                 let k = k.display();
-                                lines.push(format!("  left in place, because it is not Rustyard's: {k}"));
+                                say(format!("  left in place, because it is not Rustyard's: {k}"));
                             }
-                            lines.extend(out.message.map(|m| format!("  {m}")));
-                            match install::give_back_names(&r, &paths, false) {
-                                (true, _) => again.push(r),
-                                (false, note) => notes.extend(note),
+                            if let Some(m) = out.message {
+                                say(format!("  {m}"));
                             }
                         }
                         Err(e) => {
                             failed += 1;
-                            eprintln!("{}: {e}", r.name);
+                            let _ = writeln!(std::io::stderr(), "{}: {e}", r.name);
                         }
                     }
                 }
@@ -180,15 +183,13 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
                 for r in again {
                     let (left, note) = install::give_back_names(&r, &paths, false);
                     names_left |= left;
-                    notes.extend(note);
+                    // The first try may have taken out all it could.
+                    notes.extend(note.or_else(|| replace::uninstall_note(&paths, &r.name)));
                 }
                 for (i, note) in notes.iter().enumerate() {
                     if !notes[..i].contains(note) {
-                        lines.push(note.clone());
+                        println!("{note}");
                     }
-                }
-                for line in lines {
-                    println!("{line}");
                 }
             }
             for s in self_install::uninstall(&paths)? {
