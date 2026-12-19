@@ -150,12 +150,12 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
             println!("Open Rustyard from the Start menu, or run `rustyard` in a new terminal.");
         }
         SelfCommand::Uninstall { apps } => {
+            // `println!` ends Rustyard when the output is closed, which must not
+            // be before everything is gone.
+            let say = |line: String| drop(writeln!(std::io::stdout(), "{line}"));
             let mut failed = 0;
             let mut names_left = false;
             if apps {
-                // `println!` ends Rustyard when the output is closed, which must
-                // not be before every app and its names are gone.
-                let say = |line: String| drop(writeln!(std::io::stdout(), "{line}"));
                 let (mut notes, mut again) = (Vec::new(), Vec::new());
                 for r in receipts::load_all(&paths) {
                     match install::remove(&r, &paths, true) {
@@ -188,12 +188,12 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
                 }
                 for (i, note) in notes.iter().enumerate() {
                     if !notes[..i].contains(note) {
-                        println!("{note}");
+                        say(note.clone());
                     }
                 }
             }
             for s in self_install::uninstall(&paths)? {
-                println!("{s}");
+                say(s);
             }
             let apps = (failed > 0).then(|| format!("{failed} app(s) could not be uninstalled"));
             let names = names_left.then(|| "some old names may be left".to_string());

@@ -374,7 +374,7 @@ fn uninstalling_rustyard_with_its_apps_clears_the_names_last() {
 }
 
 /// `rustyard self uninstall --apps | head -1`: a closed output ends Rustyard at
-/// the next line it prints, which must not be between an app and its names.
+/// the next `println!`, which must not be before the apps, names and Rustyard go.
 #[test]
 fn a_closed_output_does_not_stop_the_uninstall_of_everything() {
     for damaged in [false, true] {
