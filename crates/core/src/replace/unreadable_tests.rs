@@ -769,21 +769,25 @@ fn a_missing_script_is_no_reason_to_change_other_profiles() {
     }
 }
 
-/// Reads the real profiles, as the note does, and changes none. Where none has
-/// Rustyard's line, a script in a temporary folder counts as not loaded.
+/// No profile on this computer can load a script of this shell: Windows has no
+/// fish, and elsewhere Rustyard leaves PowerShell alone.
 #[test]
 fn a_note_goes_by_the_profiles_of_this_computer() {
     let (dir, mut paths) = paths_in("note-real-profiles");
+    let family = if cfg!(windows) {
+        Family::Fish
+    } else {
+        Family::PowerShell
+    };
     let eza = receipt("eza", "ls", Mode::Redirect);
-    synced(&paths, &eza);
-    receipts::delete(&paths, "eza").unwrap();
-    paths.isolated = false;
-    let why = Error::new("in use");
-    let profiles = profiles_to_check(dirs::document_dir());
+    fs::write(generated(&paths, family), script(family, &eza.replaces)).unwrap();
+    for isolated in [true, false] {
+        paths.isolated = isolated;
 
-    let said = left_note(&paths, &eza, &why, false);
+        let (left, note) = left_note(&paths, &eza, &Error::new("in use"), false);
 
-    assert_eq!(said, left_note_in(&paths, &eza, &why, false, Some(&profiles)));
+        assert_eq!(left, isolated, "{note}");
+    }
     fs::remove_dir_all(dir).ok();
 }
 
