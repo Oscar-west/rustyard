@@ -8,11 +8,15 @@
 
 use rustyard_core::api;
 use rustyard_core::assets::{self, Filter, Resolution};
+use rustyard_core::config::Config;
 use rustyard_core::credits::{self, PEOPLE, Person};
+use rustyard_core::install::{self, Action, Host, Plan};
 use rustyard_core::manifest::{Kind, Relation, Source};
+use rustyard_core::pkgmgr::Manager;
 use rustyard_core::platform::{Arch, Os, Platform};
+use rustyard_core::receipts::Verification;
 use rustyard_core::registry::{App, FEATURED, Incumbent, Index};
-use rustyard_core::version;
+use rustyard_core::{self_update, version};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,11 +50,25 @@ struct InstallMethod {
 
 /// How to install Rustyard itself, as llms.txt states it. A test holds the
 /// README's install table to the same `ready` values, so flip one in both.
-const INSTALL: [InstallMethod; 8] = [
+const INSTALL: [InstallMethod; 10] = [
     InstallMethod {
         os: Some(Os::Macos),
         system: "macOS 11 or later",
         how: "`brew install --cask rustyardorg/tap/rustyard`",
+        ready: true,
+        waiting_for: "",
+    },
+    InstallMethod {
+        os: None,
+        system: "macOS and Linux, command line only",
+        how: "`curl -fsSL https://rustyard.store/install.sh | sh`",
+        ready: true,
+        waiting_for: "",
+    },
+    InstallMethod {
+        os: None,
+        system: "macOS and Linux with Homebrew, command line only",
+        how: "`brew install rustyardorg/tap/rustyard-cli`",
         ready: true,
         waiting_for: "",
     },
@@ -201,7 +219,8 @@ fn build(index: &Path, out: &Path, web: Option<&Path>) -> rustyard_core::Result<
     }
     map.push_str("</urlset>\n");
     let summary = llms(&index);
-    let files: [(&str, &[u8]); 8] = [
+    let apps_badge = apps_badge(&index);
+    let files: [(&str, &[u8]); 10] = [
         ("llms.txt", summary.as_bytes()),
         ("sitemap.xml", map.as_bytes()),
         ("404.html", not_found.as_bytes()),
@@ -210,6 +229,8 @@ fn build(index: &Path, out: &Path, web: Option<&Path>) -> rustyard_core::Result<
             b"User-agent: *\nAllow: /\nSitemap: https://rustyard.store/sitemap.xml\n",
         ),
         ("style.css", stylesheet().as_bytes()),
+        (APPS_BADGE, apps_badge.as_bytes()),
+        GOOGLE_VERIFICATION,
         ("logo.png", include_bytes!("../../../rustyard/assets/logo-256.png")),
         ("favicon.png", include_bytes!("../../../rustyard/assets/logo-64.png")),
         ("fonts/OFL.txt", include_bytes!("../../../../site/fonts/OFL.txt")),
@@ -219,19 +240,40 @@ fn build(index: &Path, out: &Path, web: Option<&Path>) -> rustyard_core::Result<
         std::fs::create_dir_all(file.parent().expect("site files are in a folder"))?;
         std::fs::write(file, bytes)?;
     }
+    for (name, svg) in star_chart_files(&own_star_times(), unix_now()) {
+        std::fs::write(out.join(name), svg)?;
+    }
     Ok(pages.len())
 }
 
 const STYLE: &str = include_str!("../../../../site/style.css");
+/// "Listed on Rustyard", for app makers' READMEs. They link to the plain
+/// address, which never changes; the site's own pages use [`asset`].
+const BADGE: &str = "badge.svg";
+const LISTED_BADGE: &[u8] = include_bytes!("../../../../site/badge.svg");
+/// The app count as a [shields.io endpoint](https://shields.io/badges/endpoint-badge),
+/// so Rustyard's own README shows the live number.
+const APPS_BADGE: &str = "badge/apps.json";
+/// Proves to Google Search Console that the site is ours. Removing it ends
+/// the verification.
+const GOOGLE_VERIFICATION: (&str, &[u8]) = (
+    "google639c88a330f36e38.html",
+    b"google-site-verification: google639c88a330f36e38.html",
+);
 /// A pixel moon, shown in the light theme, and a pixel sun, shown in the dark.
 const THEME_ICONS: &str = r#"<svg class="moon" viewBox="0 0 12 12" aria-hidden="true" shape-rendering="crispEdges"><path d="M4 0h4v1h-4zM2 1h3v1h-3zM1 2h3v1h-3zM1 3h2v1h-2zM0 4h3v1h-3zM0 5h3v1h-3zM0 6h3v1h-3zM0 7h3v1h-3zM1 8h3v1h-3zM10 8h1v1h-1zM1 9h4v1h-4zM8 9h3v1h-3zM2 10h8v1h-8zM4 11h4v1h-4z"/></svg><svg class="sun" viewBox="0 0 12 12" aria-hidden="true" shape-rendering="crispEdges"><path d="M5 0h2v1h-2zM1 1h1v1h-1zM5 1h2v1h-2zM10 1h1v1h-1zM2 2h1v1h-1zM9 2h1v1h-1zM4 3h4v1h-4zM3 4h6v1h-6zM0 5h2v1h-2zM3 5h6v1h-6zM10 5h2v1h-2zM0 6h2v1h-2zM3 6h6v1h-6zM10 6h2v1h-2zM3 7h6v1h-6zM4 8h4v1h-4zM2 9h1v1h-1zM9 9h1v1h-1zM1 10h1v1h-1zM5 10h2v1h-2zM10 10h1v1h-1zM5 11h2v1h-2z"/></svg>"#;
 /// `irm https://rustyard.store/install.ps1 | iex` installs Rustyard on Windows.
 const INSTALL_PS1: &[u8] = include_bytes!("../../../../site/install.ps1");
+/// `curl -fsSL https://rustyard.store/install.sh | sh` installs the command
+/// on macOS and Linux.
+const INSTALL_SH: &[u8] = include_bytes!("../../../../site/install.sh");
 
 /// Fonts and pictures the pages and the stylesheet load, each served at a
 /// versioned address (see [`asset`]).
-const FILES: [(&str, &[u8]); 14] = [
+const FILES: [(&str, &[u8]); 16] = [
     ("install.ps1", INSTALL_PS1),
+    ("install.sh", INSTALL_SH),
+    (BADGE, LISTED_BADGE),
     (
         "fonts/Geist-Regular.woff2",
         include_bytes!("../../../../site/fonts/Geist-Regular.woff2"),
@@ -759,8 +801,8 @@ fn questions(index: &Index, app: &App) -> Vec<(String, String)> {
             Relation::Direct => format!("Yes. {name} does the same job as {old} and works in a similar way."),
             Relation::Partial => format!("Partly. {name} covers some of what {old} does, but not everything."),
         };
-        if let Some(n) = alt.notes() {
-            let _ = write!(answer, " {}", plain(n));
+        if let Some(n) = alt.notes_with_check() {
+            let _ = write!(answer, " {}", plain(&n));
         }
         qa.push((format!("Can {name} replace {old}?"), answer));
     }
@@ -801,7 +843,7 @@ fn questions(index: &Index, app: &App) -> Vec<(String, String)> {
 /// A short list of everything here, for tools that read text instead of pages.
 fn llms(index: &Index) -> String {
     let mut out = format!(
-        "# Rustyard\n\n> A free, open-source app store and package manager for programs written in Rust. It lists {} of them, says which well-known programs each can replace, and installs and updates them on Windows, Mac and Linux. {SAFETY}\n\n{about}## Who makes it\n\n{people} About: {SITE}/about/\n\n## For agents\n\n- [Agents guide]({SITE}/agents/): MCP servers, search API and data files\n- Search: `GET {API}/v1/search?q=<program or app>` (JSON; searching for a program finds what replaces it)\n- Remote MCP (read-only): `{API}/mcp` (streamable HTTP)\n- Local MCP (search and install): `rustyard mcp` (stdio)\n- [All applications as JSON]({SITE}/api/v1/apps.json), [OpenAPI]({SITE}/api/v1/openapi.json)\n\n## Applications\n\n",
+        "# Rustyard\n\n> A free, open-source app store and package manager for programs written in Rust. It lists {} of them, says which well-known programs each can replace, and installs and updates them on Windows, Mac and Linux. {SAFETY}\n\n{about}## Who makes it\n\n{people} About: {SITE}/about/\n\n## For agents\n\n- [Agents guide]({SITE}/agents/): MCP servers, search API and data files\n- Search: `GET {API}/v1/search?q=<program or app>` (JSON; searching for a program finds what replaces it)\n- Remote MCP (read-only): `{API}/mcp` (streamable HTTP)\n- Local MCP (search and install): `rustyard mcp` (stdio)\n- [All applications as JSON]({SITE}/api/v1/apps.json), [OpenAPI]({SITE}/api/v1/openapi.json)\n\n## For app makers\n\n- Each app's page has a \"Listed on Rustyard\" badge for its README: `[![Listed on Rustyard]({SITE}/{BADGE})]({SITE}/apps/<id>/)`\n- [Add an app]({REPO}/blob/main/CONTRIBUTING.md#add-an-app): a four-line TOML file and a pull request\n\n## Applications\n\n",
         index.apps.len(),
         about = about_rustyard(index),
         people = credits::summary()
@@ -879,6 +921,10 @@ fn api_files(index: &Index, raw: &[u8]) -> rustyard_core::Result<Vec<(String, Ve
     Ok(out)
 }
 
+fn apps_badge(index: &Index) -> String {
+    json!({ "schemaVersion": 1, "label": "apps", "message": index.apps.len().to_string() }).to_string()
+}
+
 fn json<T: serde::Serialize>(value: &T) -> rustyard_core::Result<Vec<u8>> {
     let mut v = serde_json::to_vec(value)?;
     v.push(b'\n');
@@ -917,10 +963,25 @@ GET {api}/v1/apps/ripgrep</code></pre>
 <li><a href="{SITE}/api/v1/openapi.json">/api/v1/openapi.json</a>: OpenAPI description of all of the above</li>
 </ul>
 <p>Records carry <code>"schema": 1</code>. Within a schema version fields are only added, never renamed or removed. In a terminal, <code>rustyard search</code>, <code>info</code> and <code>list</code> print the same records with <code>--json</code>.</p>
+<h2 id="build">Build on Rustyard</h2>
+<p>The search API, the MCP servers and the data files are not only for agents. Some things they make possible:</p>
+<ul>
+<li>A browser extension that suggests a Rust alternative on the website of the program you are looking at.</li>
+<li>A page that compares the Rust apps for one job, kept current from <code>apps.json</code>.</li>
+<li>An agent that notices an old tool in a project, finds what replaces it and offers to install it with <code>rustyard mcp</code>.</li>
+<li>A Linux distribution or launcher that offers Rust software from the same catalog.</li>
+</ul>
+<p>Built something? <a {TO_REPO} href="{REPO}/issues/new">Tell us in an issue</a> and we will link to it.</p>
+<h2 id="badge">For app makers</h2>
+<p>Every app's page here has a <strong>Listed on Rustyard</strong> badge to copy into its README, linking to that page:</p>
+<p><img src="{badge}" width="116" height="20" alt="Listed on Rustyard"></p>
+<pre><code>[![Listed on Rustyard]({SITE}/{BADGE})]({SITE}/apps/&lt;id&gt;/)</code></pre>
+<p>Not listed yet? Adding an app takes a four-line file and a pull request: <a {TO_REPO} href="{REPO}/blob/main/CONTRIBUTING.md#add-an-app">Add an app</a>.</p>
 </div>
 "#,
         n = index.apps.len(),
         api = API,
+        badge = asset(BADGE),
     );
     layout(
         "Rustyard MCP server and API: Rust apps for AI agents",
@@ -1014,6 +1075,19 @@ fn about_page(index: &Index) -> String {
         );
     }
     body.push_str("</ul>\n");
+    let list = own_contributors();
+    let thanks = contributors(&list);
+    if !thanks.is_empty() {
+        let links: Vec<String> = thanks
+            .iter()
+            .map(|l| format!(r#"<a {TO_REPO} href="https://github.com/{l}">{l}</a>"#))
+            .collect();
+        let _ = writeln!(
+            body,
+            r#"<section class="block"><h2>Thank you</h2><p class="intro">To everyone who added an app or a fix: {}.</p></section>"#,
+            links.join(", ")
+        );
+    }
     body.push_str(ARTWORK);
     let mut graph = vec![json!({
         "@type": "AboutPage",
@@ -1042,6 +1116,28 @@ fn about_page(index: &Index) -> String {
 /// The visitor's browser never asks GitHub.
 fn own_stars() -> Option<u64> {
     std::env::var("RUSTYARD_STARS").ok()?.trim().parse().ok()
+}
+
+/// GitHub logins of Rustyard's contributors, most commits first. The Site
+/// workflow saves them to the file `RUSTYARD_CONTRIBUTORS` names, one a line.
+fn own_contributors() -> String {
+    std::env::var_os("RUSTYARD_CONTRIBUTORS")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default()
+}
+
+/// The people outside the team to thank: no team members, no bots, and only
+/// logins GitHub could have given, so each one is safe in a link.
+fn contributors(list: &str) -> Vec<&str> {
+    list.lines()
+        .map(str::trim)
+        .filter(|l| {
+            !l.is_empty()
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !l.ends_with("-bot")
+                && !PEOPLE.iter().any(|p| p.login.eq_ignore_ascii_case(l))
+        })
+        .collect()
 }
 
 /// When each of Rustyard's stars was given, as Unix seconds, oldest first.
@@ -1192,6 +1288,43 @@ fn star_chart(times: &[i64], now: i64) -> String {
     svg
 }
 
+/// The star chart as files of its own, `stars-dark.svg` and `stars-light.svg`,
+/// for the README. GitHub's image proxy keeps them no longer than the
+/// Pages cache allows, so the README's chart follows each hourly build.
+fn star_chart_files(times: &[i64], now: i64) -> Vec<(&'static str, String)> {
+    let chart = star_chart(times, now);
+    let Some((open, rest)) = chart.split_once('>') else {
+        return Vec::new();
+    };
+    let open = open.replacen(
+        "<svg ",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="222" "#,
+        1,
+    );
+    [
+        ("stars-dark.svg", "#302e2a", "#a8a39a", "#f0814a", "#f2efe8"),
+        ("stars-light.svg", "#efece3", "#6b6a65", "#c2410c", "#2b2a27"),
+    ]
+    .into_iter()
+    .map(|(name, line, muted, chart, head)| {
+        let style = format!(
+            r#"<style>.sh-grid{{stroke:{line}}}.sh-axis{{fill:{muted};font:11px {SVG_FONT}}}.sh-area{{fill:#fd5501;fill-opacity:0.1}}.sh-line{{fill:none;stroke:{chart};stroke-width:2;stroke-linejoin:round;stroke-linecap:round}}.sh-end{{fill:{chart}}}.sh-total{{fill:{head};font:600 13px {SVG_FONT}}}.sh-hit{{fill:transparent}}</style>"#
+        );
+        (name, format!("{open}>{style}{rest}\n"))
+    })
+    .collect()
+}
+
+/// Geist can't load inside an image on GitHub, so the files use the system's
+/// own sans.
+const SVG_FONT: &str = r#"-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif"#;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 /// Where to read about and add to the project, for the closing pitch and the
 /// footer.
 fn project_links() -> String {
@@ -1204,10 +1337,7 @@ fn project_links() -> String {
 /// Empty when the build has no star times.
 fn star_history() -> String {
     let times = own_star_times();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let chart = star_chart(&times, now);
+    let chart = star_chart(&times, unix_now());
     if chart.is_empty() {
         return String::new();
     }
@@ -1250,7 +1380,6 @@ fn layout(title: &str, description: &str, path: &str, body: &str) -> String {
     let (nav_apps, nav_alt, nav_agents, nav_about) =
         (here("apps"), here("alternatives"), here("agents"), here("about"));
     let home_class = if path.is_empty() { r#" class="home""# } else { "" };
-    let search_icon = icon("search");
     let (gh, links) = (github_mark(), project_links());
     format!(
         r##"<!doctype html>
@@ -1268,7 +1397,11 @@ fn layout(title: &str, description: &str, path: &str, body: &str) -> String {
 <meta property="og:description" content="{description}">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{SITE}/{path}">
-<meta property="og:image" content="{SITE}/logo.png">
+<meta property="og:image" content="{SITE}/art/hero.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="The Rustyard logo. There's a Rust alternative for that.">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon.png">
 <link rel="preload" href="{regular}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{semibold}" as="font" type="font/woff2" crossorigin>
@@ -1280,7 +1413,6 @@ fn layout(title: &str, description: &str, path: &str, body: &str) -> String {
 <div class="top-in">
 <a class="brand" href="/"><img src="/favicon.png" width="36" height="36" alt=""><span>rustyard</span></a>
 <nav aria-label="Main"><a href="/#apps"{nav_apps}>Apps</a><a href="/alternatives/"{nav_alt}>Alternatives</a><a href="/agents/"{nav_agents}>For agents</a><a href="/about/"{nav_about}>About</a></nav>
-<form class="find" role="search" action="/" method="get"><label class="sr" for="find">Search apps</label>{search_icon}<input id="find" name="q" type="search" placeholder="Search apps" autocomplete="off"></form>
 <div class="actions"><button class="theme-toggle" type="button" aria-label="Switch to dark mode" hidden>{THEME_ICONS}</button><a class="star-split" {TO_REPO} href="{REPO}" aria-label="Star Rustyard on GitHub{count}"><span class="s">{gh}Star</span>{nav_count}</a><a class="button" href="/get/">Get<span class="long"> Rustyard</span></a></div>
 </div>
 </header>
@@ -1720,15 +1852,13 @@ fn badges(index: &Index, apps: usize) -> String {
     out
 }
 
-/// The catalog in four numbers, all from the index and the star count.
-fn stats(index: &Index, apps: usize) -> String {
+/// The catalog in three numbers: apps, systems and the star count.
+fn stats(apps: usize) -> String {
     let mut out = format!(
         r##"<section class="stats shelf wrap" aria-label="The catalog in numbers"><div class="stat-row">
-<a class="stat" href="#apps"><span class="big">{apps}</span><span>apps in the catalog</span></a>
-<a class="stat" href="/alternatives/"><span class="big">{programs}</span><span>programs with a Rust alternative</span></a>
+<a class="stat" href="#apps"><span class="big">{apps}</span><span>Rust apps you can install</span></a>
 <div class="stat"><span class="big">{systems}</span><span>systems: Windows, Mac and Linux</span></div>
 "##,
-        programs = replaced_programs(index),
         systems = Os::ALL.len(),
     );
     if let Some(n) = own_stars() {
@@ -1860,13 +1990,18 @@ fn home(index: &Index) -> String {
 <h2 id="apps-title">The catalog,<br><span>filtered your way.</span></h2>
 <p class="safe">{SAFETY}</p>
 <div class="filters">
-<div class="chips" role="group" aria-label="Category"><button type="button" data-category="" aria-pressed="true">All<span class="n">{n}</span></button>"##,
+<div class="bar">
+<form class="filter" role="search" action="/#apps" method="get"><label class="sr" for="filter">Search the catalog</label>{search}<input id="filter" name="q" type="search" placeholder="Search apps, or a program you use" autocomplete="off"></form>
+<div class="chips os" role="group" aria-label="Works on"><button type="button" data-os="" aria-pressed="true">Any system</button><button type="button" data-os="windows" aria-pressed="false">Windows</button><button type="button" data-os="macos" aria-pressed="false">Mac</button><button type="button" data-os="linux" aria-pressed="false">Linux</button></div>
+<label class="sort">Sort <select id="sort"><option value="">Best match</option><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name</option></select></label>
+</div>
+<div class="chips cats" role="group" aria-label="Category"><button type="button" data-category="" aria-pressed="true">All<span class="n">{n}</span></button>"##,
         rust_r = asset("art/rust-r.svg"),
         search = icon("search"),
         arrow = icon("arrow"),
         popular = popular(index, n, today()),
         band = asset("art/band.svg"),
-        stats = stats(index, n),
+        stats = stats(n),
         see = see_it(index),
         swaps = swaps(index),
     );
@@ -1881,8 +2016,6 @@ fn home(index: &Index) -> String {
     let _ = write!(
         body,
         r#"</div>
-<div class="tools"><div class="chips os" role="group" aria-label="Works on"><button type="button" data-os="" aria-pressed="true">Any system</button><button type="button" data-os="windows" aria-pressed="false">Windows</button><button type="button" data-os="macos" aria-pressed="false">Mac</button><button type="button" data-os="linux" aria-pressed="false">Linux</button></div>
-<label class="sort">Sort <select id="sort"><option value="">Best match</option><option value="stars">Most stars</option><option value="updated">Recently updated</option><option value="name">Name</option></select></label></div>
 </div>
 <p id="count" class="shown" aria-live="polite">{n} applications</p>
 <div class="grid" id="grid">
@@ -2055,6 +2188,267 @@ fn star_rustyard(app: &App) -> String {
     )
 }
 
+enum Route {
+    Download { plan: Box<Plan>, emulated: bool },
+    Packages(Vec<(Manager, String)>),
+    Nothing,
+}
+
+/// What the app installs on `host`: the same plan the app and CLI make, with
+/// no package manager on the computer, so the file and its check are the ones
+/// a visitor gets.
+fn route(index: &Index, app: &App, host: &Host) -> Route {
+    let os = host.platform.os;
+    let m = &app.manifest;
+    let packages = |only: Option<Manager>| -> Vec<(Manager, String)> {
+        Manager::preference(os)
+            .iter()
+            .copied()
+            .filter(|&mgr| only.is_none_or(|o| o == mgr))
+            .filter(|mgr| app.supports(os) || !matches!(mgr, Manager::Cargo | Manager::CargoBinstall))
+            .filter_map(|mgr| Some((mgr, m.package(mgr)?.to_string())))
+            .collect()
+    };
+    let source = m.install.get(&os).and_then(|o| o.source().ok());
+    if let Some(Source::Package(mgr)) = source {
+        let only = packages(Some(mgr));
+        return if only.is_empty() {
+            Route::Nothing
+        } else {
+            Route::Packages(only)
+        };
+    }
+    let fixed_url = matches!(source, Some(Source::Url(_)));
+    // Without release data the planner would ask GitHub, which a build of the site never does.
+    let known = fixed_url || (app.meta.latest_version.is_some() && !app.meta.assets.is_empty());
+    let direct = Config {
+        use_package_managers: false,
+        install_with: None,
+        ..Config::default()
+    };
+    if known
+        && let Ok(plan) = install::plan(app, host, &direct, &index.blocked)
+        && let Action::Download { file_name, .. } = &plan.action
+    {
+        let emulated = assets::classify(file_name)
+            .arch
+            .is_some_and(|a| a != host.platform.arch && host.platform.arch == Arch::Aarch64);
+        return Route::Download {
+            plan: Box::new(plan),
+            emulated,
+        };
+    }
+    let any = packages(None);
+    if any.is_empty() {
+        Route::Nothing
+    } else {
+        Route::Packages(any)
+    }
+}
+
+fn download_file(route: &Route) -> Option<&str> {
+    match route {
+        Route::Download { plan, .. } => match &plan.action {
+            Action::Download { file_name, .. } => Some(file_name),
+            Action::Package { .. } => None,
+        },
+        _ => None,
+    }
+}
+
+/// One route per computer, plus Linux with dpkg or rpm where that changes the file.
+fn routes(index: &Index, app: &App) -> Vec<(String, Route)> {
+    let mut out = Vec::new();
+    for p in Platform::TARGETS {
+        let base = route(index, app, &Host::with_managers(p, Vec::new()));
+        let base_file = download_file(&base).map(str::to_string);
+        out.push((computer_name(p).to_string(), base));
+        if p.os != Os::Linux {
+            continue;
+        }
+        for (dpkg, family) in [(true, "Debian, Ubuntu"), (false, "Fedora, openSUSE")] {
+            let mut host = Host::with_managers(p, Vec::new());
+            host.dpkg = dpkg;
+            host.rpm = !dpkg;
+            let r = route(index, app, &host);
+            if download_file(&r).is_some_and(|f| Some(f) != base_file.as_deref()) {
+                out.push((format!("{} ({family})", computer_name(p)), r));
+            }
+        }
+    }
+    out
+}
+
+/// The row label: which computer, said the way people know it.
+fn computer_name(p: Platform) -> &'static str {
+    match (p.os, p.arch) {
+        (Os::Macos, Arch::Aarch64) => "Mac (Apple silicon)",
+        (Os::Macos, _) => "Mac (Intel)",
+        _ => system_name(p),
+    }
+}
+
+/// Class, short name and what the check means, said once under the list.
+fn verdict(v: Verification) -> (&'static str, &'static str, &'static str) {
+    match v {
+        Verification::PublisherChecksum => (
+            "ok",
+            "Publisher checksum",
+            "The file must match the SHA-256 in a checksum file the project published with the release.",
+        ),
+        Verification::RegistryPin => (
+            "ok",
+            "Registry checksum",
+            "The file must match the SHA-256 recorded in Rustyard's reviewed registry entry.",
+        ),
+        Verification::GithubDigest => (
+            "digest",
+            "GitHub upload digest",
+            "The file must match the SHA-256 GitHub recorded when it was uploaded. \
+             That shows it has not changed since, not who built it.",
+        ),
+        Verification::PackageManager => (
+            "pm",
+            "Package manager",
+            "The package manager downloads and checks it, not Rustyard.",
+        ),
+        Verification::Unverified => (
+            "none",
+            "Not verified",
+            "The project publishes no checksum. Rustyard says so and asks before installing.",
+        ),
+    }
+}
+
+/// Where each computer's download comes from and how Rustyard checks it,
+/// so careful visitors can see it before they run anything.
+fn sources(index: &Index, app: &App) -> String {
+    let mut rows = String::new();
+    let mut version = None;
+    let mut used: Vec<Verification> = Vec::new();
+    for (computer, route) in routes(index, app) {
+        let mut notes = Vec::new();
+        let (kind, what) = match &route {
+            Route::Download { plan, emulated } => {
+                let Action::Download { url, file_name, .. } = &plan.action else {
+                    continue;
+                };
+                version.get_or_insert_with(|| plan.version.clone());
+                let mut what = format!(
+                    r#"<a href="{}" rel="noopener"><code>{}</code></a>"#,
+                    esc(url),
+                    esc(file_name)
+                );
+                let host = url
+                    .strip_prefix("https://")
+                    .and_then(|u| u.split('/').next())
+                    .unwrap_or_default();
+                if host != "github.com" {
+                    let _ = write!(what, " from {}", esc(host));
+                }
+                if *emulated {
+                    what.push_str(" (runs under emulation)");
+                }
+                if plan.verification == Verification::PublisherChecksum
+                    && let Some(c) = assets::checksum_candidates(&app.meta.assets, file_name).first()
+                {
+                    notes.push(format!("Checked with <code>{}</code>.", esc(&c.name)));
+                }
+                let sha = plan.sha256().map(str::to_lowercase);
+                if sha.is_some_and(|s| app.meta.attested.iter().any(|a| a.eq_ignore_ascii_case(&s))) {
+                    notes.push(
+                        "GitHub has a build attestation: built by GitHub Actions in the project's repository.".into(),
+                    );
+                }
+                if let Some(sig) = assets::signature_for(&app.meta.assets, file_name) {
+                    notes.push(format!(
+                        "A signature is published (<code>{}</code>); Rustyard does not check signatures yet.",
+                        esc(&sig.name)
+                    ));
+                }
+                (Some(plan.verification), what)
+            }
+            Route::Packages(list) => {
+                let named: Vec<String> = list
+                    .iter()
+                    .map(|(mgr, pkg)| format!("{} (<code>{}</code>)", esc(mgr.label()), esc(pkg)))
+                    .collect();
+                let what = match named.as_slice() {
+                    [one] => format!("Installed with {one}."),
+                    _ => format!(
+                        "No direct download. Installed with the first of these on the computer: {}.",
+                        named.join(", ")
+                    ),
+                };
+                (Some(Verification::PackageManager), what)
+            }
+            Route::Nothing => (None, "No download for this computer.".to_string()),
+        };
+        let (tone, name) = match kind {
+            Some(v) => {
+                if !used.contains(&v) {
+                    used.push(v);
+                }
+                let (tone, name, _) = verdict(v);
+                (tone, name)
+            }
+            None => ("na", "None"),
+        };
+        let notes: String = notes.iter().map(|n| format!("<p>{n}</p>")).collect();
+        let _ = writeln!(
+            rows,
+            "<li><div class=\"row\"><strong>{}</strong><span class=\"check {tone}\">{name}</span></div><p class=\"file\">{what}</p>{notes}</li>",
+            esc(&computer)
+        );
+    }
+    let release = version
+        .map(|v| format!(" from release {}", esc(version::display(&v))))
+        .unwrap_or_default();
+    let key: String = [
+        Verification::PublisherChecksum,
+        Verification::RegistryPin,
+        Verification::GithubDigest,
+        Verification::PackageManager,
+        Verification::Unverified,
+    ]
+    .into_iter()
+    .filter(|v| used.contains(v))
+    .map(|v| {
+        let (tone, name, meaning) = verdict(v);
+        format!("<div><dt><span class=\"check {tone}\">{name}</span></dt><dd>{meaning}</dd></div>")
+    })
+    .collect();
+    format!(
+        "<section class=\"block sources\" id=\"sources\"><h2>Where the download comes from</h2>\n\
+         <p class=\"lead\">What Rustyard installs on each computer{release}, and how it checks the file first. \
+         A file that fails its check is deleted and nothing is installed.</p>\n\
+         <ul>\n{rows}</ul>\n<dl class=\"key\">{key}</dl>\n\
+         <p class=\"more\"><a {TO_REPO} href=\"{REPO}/blob/main/docs/HOW-IT-WORKS.md#security\" rel=\"noopener\">How Rustyard checks downloads</a></p></section>\n"
+    )
+}
+
+/// The badge snippet, for the people who make the app.
+fn listed_on(app: &App) -> String {
+    if app.manifest.repository.trim_end_matches('/').eq_ignore_ascii_case(REPO) {
+        return String::new();
+    }
+    let name = esc(&app.manifest.name);
+    let why = if app.manifest.kind == Kind::Application {
+        format!("It tells your users they can install and update {name} with Rustyard, and links to this page.")
+    } else {
+        format!("It links to this page, where people find {name} next to the other Rust software listed here.")
+    };
+    format!(
+        "<section class=\"panel listed\"><h2>Made {name}?</h2><p>Add this badge to its README. {why}</p><p><img src=\"{}\" width=\"116\" height=\"20\" alt=\"Listed on Rustyard\"></p><pre><code>{}</code></pre></section>\n",
+        asset(BADGE),
+        esc(&listed_markdown(app))
+    )
+}
+
+fn listed_markdown(app: &App) -> String {
+    format!("[![Listed on Rustyard]({SITE}/{BADGE})]({SITE}/apps/{}/)", app.id())
+}
+
 fn app_page(index: &Index, app: &App) -> String {
     let m = &app.manifest;
     let name = esc(&m.name);
@@ -2145,6 +2539,9 @@ fn app_page(index: &Index, app: &App) -> String {
             .map(|o| o.label())
             .collect();
         fact("Works on", systems.join(", "));
+        if let Some(tested) = app.tested_summary() {
+            fact("Tested by Rustyard", esc(&tested));
+        }
         let managers: Vec<&str> = m.managers().iter().map(|m| m.label()).collect();
         if !managers.is_empty() {
             fact("Package managers", managers.join(", "));
@@ -2167,7 +2564,10 @@ fn app_page(index: &Index, app: &App) -> String {
                 Some(i) => format!(r#"<a href="/alternatives/{}/">{shown}</a>"#, esc(&i.id)),
                 None => shown,
             };
-            let note = alt.notes().map(|n| format!("<p>{}</p>", esc(n))).unwrap_or_default();
+            let note = alt
+                .notes_with_check()
+                .map(|n| format!("<p>{}</p>", esc(&n)))
+                .unwrap_or_default();
             let _ = writeln!(
                 body,
                 "<li><strong>{shown}</strong> {}{note}</li>",
@@ -2176,12 +2576,17 @@ fn app_page(index: &Index, app: &App) -> String {
         }
         body.push_str("</ul></section>\n");
     }
+    if m.kind == Kind::Application {
+        body.push_str(&sources(index, app));
+    }
     let qa = questions(index, app);
     body.push_str("<section class=\"block qa\">\n");
     for (q, a) in &qa {
         let _ = writeln!(body, "<h2>{}</h2>\n<p>{}</p>", esc(q), esc(a));
     }
-    body.push_str("</section>\n</div>\n");
+    body.push_str("</section>\n");
+    body.push_str(&listed_on(app));
+    body.push_str("</div>\n");
     body.push_str(&aside);
     body.push_str("</div>\n");
 
@@ -2348,6 +2753,9 @@ fn alternatives_page(
             ));
             let on = systems(app);
             let mut line = note.map(|n| format!(" {}", plain(n))).unwrap_or_default();
+            if let Some(check) = app.alternative_to(inc).and_then(|a| a.checked_note()) {
+                let _ = write!(line, " {check}");
+            }
             if app.manifest.kind == Kind::Application && !on.is_empty() {
                 let _ = write!(line, " For {}.", listed(&on));
             }
@@ -2496,17 +2904,7 @@ fn rustyard_downloads(index: &Index) -> Vec<(Platform, String)> {
         // One Mac app fits both kinds.
         .filter(|p| p.os != Os::Macos || p.arch == Arch::Aarch64)
         .map(|p| {
-            let part = match (p.os, p.arch) {
-                (Os::Macos, _) => "macos-universal",
-                (Os::Windows, Arch::Aarch64) => "aarch64-pc-windows",
-                (Os::Windows, _) => "x86_64-pc-windows",
-                (Os::Linux, Arch::Aarch64) => "aarch64-unknown-linux",
-                (Os::Linux, _) => "x86_64-unknown-linux",
-            };
-            let url = assets
-                .iter()
-                .find(|a| a.name.contains(part) && !a.name.ends_with(".sha256") && a.url.starts_with(REPO))
-                .map_or(releases.clone(), |a| a.url.clone());
+            let url = self_update::own_download(assets, p).map_or(releases.clone(), |a| a.url.clone());
             (p, url)
         })
         .collect()
@@ -2515,14 +2913,31 @@ fn rustyard_downloads(index: &Index) -> Vec<(Platform, String)> {
 fn get_page(index: &Index) -> String {
     let releases = format!("{REPO}/releases/latest");
     let found = rustyard_downloads(index);
+    let assets = index.rustyard.as_ref().map(|r| r.assets.as_slice()).unwrap_or_default();
+    // The Windows button is the setup; the zip runs without installing.
+    let portable: Vec<String> = Platform::TARGETS
+        .into_iter()
+        .filter_map(|p| {
+            let a = self_update::own_portable_download(assets, p)?;
+            Some(format!(r#"<a href="{}">{}</a>"#, esc(&a.url), system_name(p)))
+        })
+        .collect();
+    let portable = if portable.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"hint center portable\" data-os=\"windows\">Or get the portable zip, which runs without installing: {}.</p>\n",
+            portable.join(", ")
+        )
+    };
     let body = format!(
         r#"<section class="get-hero">
 <img src="/logo.png" width="96" height="96" alt="">
 <h1>Get Rustyard</h1>
 <p class="lede">Finds, installs and updates every app on this site for you. Free and open source, for Windows, Mac and Linux.</p>
-{}</section>
+{}{portable}</section>
 <ol class="steps">
-<li data-os="windows"><strong>Windows:</strong> open PowerShell and run <code>{INSTALL_LINE}</code>. It installs Rustyard for your user, in the Start menu, without administrator rights. Or open the downloaded zip and run <b>rustyard</b> to try it without installing. If Windows warns you, that is because we haven’t paid for a certificate yet.</li>
+<li data-os="windows"><strong>Windows:</strong> open the downloaded Rustyard setup. It installs Rustyard for your user without administrator rights, adds it to the Start menu and to Apps in Settings, then opens it. Or open PowerShell and run <code>{INSTALL_LINE}</code>. If Windows warns you, that is because we haven’t paid for a certificate yet: choose More info, then Run anyway.</li>
 <li data-os="macos"><strong>Mac:</strong> open the downloaded file, then open <b>Rustyard</b>. If it is blocked, go to System Settings, Privacy &amp; Security and choose Open Anyway.</li>
 <li data-os="linux"><strong>Linux:</strong> unpack the downloaded file and open <b>rustyard</b> inside it.</li>
 </ol>
@@ -2530,6 +2945,12 @@ fn get_page(index: &Index) -> String {
 <p><strong>Your download has started.</strong> Follow the step above to open it.</p>
 <p>Like the idea? If you have a GitHub account, <a {TO_REPO} href="{REPO}">give Rustyard a star</a>.{}</p>
 </div>
+<section class="doc get-cli">
+<h2>In a terminal</h2>
+<p>The <code>rustyard</code> command without the window, for servers, containers and anyone who lives in a terminal. On macOS or Linux:</p>
+<pre><code>curl -fsSL {SITE}/install.sh | sh</code></pre>
+<p>It puts <code>rustyard</code> in <code>~/.local/bin</code>, checks the download against its published checksum, and adds the folder to your PATH. <a href="/install.sh">Read the script</a> before you run it, or <a {TO_REPO} href="{REPO}#install">install it with Homebrew</a>. The app above includes the same command.</p>
+</section>
 <p class="hint center"><a {TO_REPO} href="{}">All files and checksums</a></p>
 <p class="hint center safe">{SAFETY}</p>
 "#,
@@ -2859,9 +3280,10 @@ mod tests {
             "the badges sit between the install command and the version line"
         );
         assert!(html.contains(&format!(
-            r#"<span class="big">{}</span><span>programs with a Rust alternative</span>"#,
-            replaced_programs(&index)
+            r#"<span class="big">{}</span><span>Rust apps you can install</span>"#,
+            index.apps.len()
         )));
+        assert!(!html.contains("programs with a Rust alternative"));
         assert!(html.contains(&format!(
             r#"srcset="{}"><img src="{}""#,
             asset("art/hero.png"),
@@ -2869,6 +3291,15 @@ mod tests {
         )));
         assert!(html.contains(r#"loading="lazy" decoding="async" alt="Containers labelled"#));
         assert!(html.contains("<h2 id=\"apps-title\">The catalog,<br><span>filtered your way.</span></h2>"));
+        let bar = &html[html.find(r#"<div class="bar">"#).unwrap()..html.find(r#"id="count""#).unwrap()];
+        assert!(
+            bar.contains(r#"<input id="filter" name="q" type="search""#),
+            "the catalog has a search of its own"
+        );
+        assert!(
+            !html.contains(r#"class="find""#),
+            "the header is the same on every page, with no search"
+        );
         assert!(
             html.contains(r#"<button id="more" class="button big quiet" type="button" hidden>Show more</button>"#),
             "the catalog shows a page of apps at a time"
@@ -3001,6 +3432,12 @@ mod tests {
     }
 
     #[test]
+    fn contributors_leave_out_the_team_and_bots() {
+        let list = "byggmesterPRO\nMSKRE\nsemantic-release-bot\ndependabot[bot]\nDamienDrash\n\nerkamyaman\n<script>\n";
+        assert_eq!(contributors(list), ["DamienDrash", "erkamyaman"]);
+    }
+
+    #[test]
     fn every_page_credits_the_people_who_make_rustyard() {
         let index = Index::parse(bundled().as_bytes()).unwrap();
         let names = credits::names();
@@ -3048,6 +3485,45 @@ mod tests {
         let get = get_page(&index);
         assert!(get.contains(&format!("<code>{}</code>", esc(INSTALL_LINE))), "{get}");
         assert!(!get.contains("inside it. If Windows"), "the zip is not the main way");
+        assert!(get.contains("More info") && get.contains("Run anyway"), "{get}");
+    }
+
+    #[test]
+    fn the_get_page_downloads_the_windows_setup_and_offers_the_zip() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let base = "https://github.com/rustyardorg/rustyard/releases/download/v9.0.0/";
+        let names = [
+            "rustyard-v9.0.0-x86_64-pc-windows-msvc.zip",
+            "rustyard-v9.0.0-x86_64-pc-windows-msvc-setup.exe",
+            "rustyard-v9.0.0-x86_64-pc-windows-msvc-setup.exe.sha256",
+        ];
+        let assets = names
+            .iter()
+            .map(|n| assets::Asset {
+                name: n.to_string(),
+                url: format!("{base}{n}"),
+                size: 1,
+                digest: None,
+            })
+            .collect();
+        index.rustyard = Some(self_update::Release {
+            version: "v9.0.0".into(),
+            assets,
+        });
+        let get = get_page(&index);
+        let button = format!(r#"data-os="windows" data-arch="x86" href="{base}{}">"#, names[1]);
+        assert!(get.contains(&button), "{get}");
+        let zip = format!(r#"<a href="{base}{}">Windows</a>"#, names[0]);
+        let portable = get
+            .lines()
+            .find(|l| l.contains("portable zip"))
+            .expect("a portable link");
+        assert!(
+            portable.contains(r#"data-os="windows""#) && portable.contains(&zip),
+            "{portable}"
+        );
+        // No Windows on ARM zip in this release: no link for it.
+        assert!(!portable.contains("Windows on ARM"), "{portable}");
     }
 
     #[test]
@@ -3095,6 +3571,78 @@ mod tests {
         assert!(html.contains(&ours));
         assert!(html.contains("</svg>Star Rustyard"));
         assert!(html.contains("Found ripgrep here?"));
+    }
+
+    #[test]
+    fn app_pages_give_their_makers_a_badge_that_links_back() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let html = app_page(&index, index.app("ripgrep").unwrap());
+        assert!(html.contains("Made ripgrep?"));
+        let img = format!(
+            r#"<img src="{}" width="116" height="20" alt="Listed on Rustyard">"#,
+            asset(BADGE)
+        );
+        assert!(html.contains(&img));
+        assert!(html.contains(
+            "[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/ripgrep/)"
+        ));
+        let mut ours = index.app("ripgrep").unwrap().clone();
+        for repository in [REPO.to_string(), format!("{REPO}/")] {
+            ours.manifest.repository = repository;
+            assert_eq!(listed_on(&ours), "");
+        }
+    }
+
+    #[test]
+    fn the_badge_promises_installs_only_for_apps_rustyard_installs() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let mut library = index.app("ripgrep").unwrap().clone();
+        assert!(listed_on(&library).contains("install and update ripgrep"));
+        library.manifest.kind = Kind::Library;
+        let panel = listed_on(&library);
+        assert!(panel.contains("Made ripgrep?"));
+        assert!(!panel.contains("install"));
+    }
+
+    #[test]
+    fn the_listed_badge_matches_the_size_pages_give_it() {
+        let svg = std::str::from_utf8(LISTED_BADGE).unwrap();
+        assert!(svg.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="116" height="20""#));
+        assert!(svg.contains("<title>Listed on Rustyard</title>"));
+    }
+
+    #[test]
+    fn the_apps_badge_counts_every_app_for_shields() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let badge: Value = serde_json::from_str(&apps_badge(&index)).unwrap();
+        assert_eq!(badge["schemaVersion"], 1);
+        assert_eq!(badge["label"], "apps");
+        assert_eq!(badge["message"], index.apps.len().to_string());
+    }
+
+    #[test]
+    fn agents_page_invites_builders_and_app_makers() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let html = agents_page(&index);
+        assert!(html.contains(r#"<h2 id="build">Build on Rustyard</h2>"#));
+        assert!(html.contains(r#"<h2 id="badge">For app makers</h2>"#));
+        assert!(llms(&index).contains("## For app makers"));
+    }
+
+    #[test]
+    fn link_previews_show_the_wide_picture_the_site_serves() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        assert!(FILES.iter().any(|(n, _)| *n == "art/hero.png"));
+        for (path, html) in pages(&index) {
+            assert!(
+                html.contains(r#"<meta property="og:image" content="https://rustyard.store/art/hero.png">"#),
+                "{path}"
+            );
+            assert!(
+                html.contains(r#"<meta name="twitter:card" content="summary_large_image">"#),
+                "{path}"
+            );
+        }
     }
 
     #[test]
@@ -3203,6 +3751,140 @@ mod tests {
         assert_eq!(plain("✨ Fast  thing 🦀"), "Fast thing.");
     }
 
+    fn section(html: &str) -> &str {
+        let start = html
+            .find("<section class=\"block sources\"")
+            .expect("a sources section");
+        let len = html[start..].find("</section>").unwrap();
+        &html[start..start + len]
+    }
+
+    fn file(name: &str, digest: bool) -> assets::Asset {
+        assets::Asset {
+            name: name.into(),
+            url: format!("https://github.com/o/r/releases/download/v1.0.0/{name}"),
+            size: 1,
+            digest: digest.then(|| format!("sha256:{}", "a".repeat(64))),
+        }
+    }
+
+    #[test]
+    fn app_pages_name_the_file_rustyard_installs_on_each_computer() {
+        let index = Index::parse(bundled().as_bytes()).unwrap();
+        let app = index.app("rustdesk").unwrap();
+        let html = app_page(&index, app);
+        let sources = section(&html);
+        assert!(sources.contains("<h2>Where the download comes from</h2>"));
+        let direct = Config {
+            use_package_managers: false,
+            ..Config::default()
+        };
+        for p in Platform::TARGETS {
+            let plan = install::plan(app, &Host::with_managers(p, Vec::new()), &direct, &[]).unwrap();
+            let Action::Download { file_name, .. } = &plan.action else {
+                panic!("RustDesk on {p} is a download");
+            };
+            let row = format!("<strong>{}</strong>", esc(computer_name(p)));
+            assert!(sources.contains(&row), "{row}");
+            assert!(sources.contains(&format!("<code>{}</code>", esc(file_name))), "{p}");
+            assert!(
+                sources.contains(verdict(plan.verification).2),
+                "{p}: the key explains the check"
+            );
+        }
+    }
+
+    fn ripgrep_page(files: Vec<assets::Asset>) -> String {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let app = index.apps.iter_mut().find(|a| a.id() == "ripgrep").unwrap();
+        app.manifest.install.clear();
+        app.meta.latest_version = Some("v1.0.0".into());
+        app.meta.attested = vec!["a".repeat(64)];
+        app.meta.assets = files;
+        section(&app_page(&index, index.app("ripgrep").unwrap())).to_string()
+    }
+
+    #[test]
+    fn a_publisher_checksum_names_its_file_with_any_signature_and_attestation() {
+        let sources = ripgrep_page(vec![
+            file("rg-x86_64-pc-windows-msvc.zip", true),
+            file("rg-x86_64-pc-windows-msvc.zip.sha256", false),
+            file("rg-x86_64-pc-windows-msvc.zip.sig", false),
+        ]);
+        assert!(sources.contains("from release 1.0.0"), "{sources}");
+        assert!(sources.contains(r#"<span class="check ok">Publisher checksum</span>"#));
+        assert!(sources.contains("Checked with <code>rg-x86_64-pc-windows-msvc.zip.sha256</code>."));
+        assert!(sources.contains("Rustyard does not check signatures yet"));
+        assert!(sources.contains("GitHub has a build attestation"));
+        assert!(
+            sources.contains("(runs under emulation)"),
+            "Windows on ARM gets the x86-64 zip"
+        );
+        assert!(sources.contains(verdict(Verification::PublisherChecksum).2));
+    }
+
+    #[test]
+    fn the_key_explains_only_the_checks_on_the_page() {
+        let sources = ripgrep_page(vec![
+            file("rg-aarch64-apple-darwin.tar.gz", true),
+            file("rg-x86_64-unknown-linux-gnu.tar.gz", false),
+        ]);
+        assert!(sources.contains(r#"<span class="check digest">GitHub upload digest</span>"#));
+        assert!(sources.contains(r#"<span class="check none">Not verified</span>"#));
+        assert!(sources.contains(verdict(Verification::GithubDigest).2));
+        assert!(sources.contains(verdict(Verification::Unverified).2));
+        assert!(!sources.contains("Publisher checksum") && !sources.contains("Registry checksum"));
+    }
+
+    #[test]
+    fn linux_with_dpkg_or_rpm_gets_its_own_row_when_the_file_differs() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let app = index.apps.iter_mut().find(|a| a.id() == "ripgrep").unwrap();
+        app.manifest.install.clear();
+        app.meta.latest_version = Some("v1.0.0".into());
+        app.manifest.packages.clear();
+        app.meta.assets = vec![file("rg_1.0.0_amd64.deb", true)];
+        let html = app_page(&index, index.app("ripgrep").unwrap());
+        let sources = section(&html);
+        assert!(sources.contains("<strong>Linux (Debian, Ubuntu)</strong>"), "{sources}");
+        assert!(sources.contains("<code>rg_1.0.0_amd64.deb</code>"));
+        assert!(
+            !sources.contains("Fedora"),
+            "no .rpm, so rpm hosts get what other Linux computers get"
+        );
+    }
+
+    #[test]
+    fn package_managers_and_missing_downloads_are_said_plainly() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let app = index.apps.iter_mut().find(|a| a.id() == "ripgrep").unwrap();
+        app.manifest.install.clear();
+        app.manifest.install.insert(
+            Os::Macos,
+            serde_json::from_value(json!({"type": "homebrew", "package": "rg-<x>"})).unwrap(),
+        );
+        app.meta.latest_version = Some("v1.0.0".into());
+        app.meta.assets = vec![file("rg-x86_64-pc-windows-msvc.zip", true)];
+        let html = app_page(&index, index.app("ripgrep").unwrap());
+        let sources = section(&html);
+        assert!(
+            sources.contains("Installed with Homebrew (<code>rg-&lt;x&gt;</code>)."),
+            "{sources}"
+        );
+        assert!(sources.contains(verdict(Verification::PackageManager).2));
+        assert!(sources.contains("<strong>Linux on ARM</strong>"));
+        assert!(!sources.contains("<script") && !sources.contains("rg-<x>"));
+    }
+
+    #[test]
+    fn libraries_have_no_download_section() {
+        let mut index = Index::parse(bundled().as_bytes()).unwrap();
+        let app = index.apps.iter_mut().find(|a| a.id() == "ripgrep").unwrap();
+        app.manifest.kind = Kind::Library;
+        let html = app_page(&index, index.app("ripgrep").unwrap());
+        assert!(!html.contains("class=\"block sources\""));
+    }
+
     #[test]
     fn text_from_repositories_cannot_become_markup() {
         let mut index = Index::parse(bundled().as_bytes()).unwrap();
@@ -3238,7 +3920,7 @@ mod tests {
         for m in INSTALL.iter().filter(|m| m.how.starts_with('`')) {
             let line = readme
                 .lines()
-                .find(|l| l.starts_with('|') && l.contains(m.how))
+                .find(|l| l.starts_with('|') && l.replace("\\|", "|").contains(m.how))
                 .unwrap_or_else(|| panic!("README's install table has no {}", m.how));
             assert_eq!(line.contains("yet"), !m.ready, "{line}");
         }
@@ -3278,5 +3960,23 @@ mod tests {
         assert!(svg.contains("<title>329 stars by Dec 18, 15:00 UTC</title>"));
         assert_eq!(round_step(83), 100);
         assert_eq!(round_step(3), 5);
+    }
+
+    #[test]
+    fn star_chart_files_stand_alone_in_both_themes() {
+        assert!(star_chart_files(&[], 0).is_empty());
+        let first = unix_time("2026-12-17T09:00:00Z").unwrap();
+        let files = star_chart_files(&[first, first + 60], first + 3600);
+        let names: Vec<_> = files.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["stars-dark.svg", "stars-light.svg"]);
+        for (_, svg) in &files {
+            assert!(svg.starts_with(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="222" viewBox="0 0 640 222""#
+            ));
+            assert!(svg.contains(".sh-hit{fill:transparent}"));
+            assert!(svg.contains(">2</text>"));
+            assert!(svg.trim_end().ends_with("</svg>"));
+        }
+        assert!(files[0].1.contains("#f2efe8") && files[1].1.contains("#2b2a27"));
     }
 }

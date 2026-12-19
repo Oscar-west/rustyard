@@ -16,7 +16,6 @@ on:
       - "crates/site-web/**"
       - "crates/xtask/src/site_web.rs"
       - "registry/index.json"
-      - "scripts/site-parity.mjs"
       - ".github/workflows/site-search.yml"
   pull_request:
     paths:
@@ -27,7 +26,6 @@ on:
       - "crates/site-web/**"
       - "crates/xtask/src/site_web.rs"
       - "registry/index.json"
-      - "scripts/site-parity.mjs"
       - ".github/workflows/site-search.yml"
 
 permissions:
@@ -41,14 +39,17 @@ jobs:
   parity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 26
       - name: Build the CLI, the search and the pages
@@ -57,4 +58,4 @@ jobs:
           cargo xtask site-web
           cargo run -q -p rustyard-core --features site --bin rustyard-site -- registry/index.json "$RUNNER_TEMP/site" target/site-web
       - name: Website search ranks like rustyard search
-        run: node scripts/site-parity.mjs target/debug/rustyard "$RUNNER_TEMP/site" target/site-web
+        run: node crates/site-web/tests/parity.mjs target/debug/rustyard "$RUNNER_TEMP/site" target/site-web
