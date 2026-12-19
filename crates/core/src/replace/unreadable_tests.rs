@@ -642,6 +642,87 @@ fn a_script_that_is_missing_leaves_no_name() {
     }
 }
 
+/// Neither eza's name after its uninstall nor an installed eza's old program
+/// reaches a terminal from a script that no profile loads.
+#[test]
+fn an_outdated_script_counts_only_when_a_profile_loads_it() {
+    let family = if cfg!(windows) { Family::PowerShell } else { Family::Sh };
+    let why = Error::new("in use");
+    for (stale, profile) in [
+        (true, "loads it"),
+        (true, "gone"),
+        (true, "unreadable"),
+        (false, "loads it"),
+        (false, "gone"),
+    ] {
+        let loaded = profile != "gone";
+        let (dir, paths) = paths_in("note-outdated");
+        let mut eza = receipt("eza", "ls", Mode::Redirect);
+        let profiles = [Profile {
+            family,
+            file: dir.join("profile"),
+        }];
+        write(&paths, &eza.replaces, &profiles).unwrap();
+        let removed = if stale {
+            eza.clone()
+        } else {
+            eza.replaces[0].program = "new-eza".into();
+            receipts::save(&paths, &eza).unwrap();
+            let mut rg = receipt("ripgrep", "x", Mode::Redirect);
+            rg.replaces.clear();
+            rg
+        };
+        if profile != "loads it" {
+            fs::remove_file(&profiles[0].file).unwrap();
+        }
+        if profile == "unreadable" {
+            fs::create_dir(&profiles[0].file).unwrap();
+        }
+
+        let (left, note) = left_note_in(&paths, &removed, &why, false, Some(&profiles));
+
+        let case = format!("stale: {stale}, profile {profile}: {note}");
+        assert_eq!(left, loaded, "{case}");
+        assert_eq!(note.contains("An old name may be left"), loaded, "{case}");
+        assert_eq!(note.contains("lines for eza"), stale && loaded, "{case}");
+        fs::remove_dir_all(dir).ok();
+    }
+}
+
+/// The script cannot even be read. Once it can, the next start repairs it.
+#[test]
+fn a_locked_script_is_repaired_at_the_next_start() {
+    let (dir, paths) = paths_in("note-locked");
+    let eza = receipt("eza", "ls", Mode::Redirect);
+    synced(&paths, &eza);
+    receipts::delete(&paths, "eza").unwrap();
+    let script = native(&paths);
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().read(true).share_mode(0).open(&script).unwrap()
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Two scripts here: only the locked one may say it.
+        fs::remove_file(generated(&paths, Family::Fish)).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&script).is_ok() {
+            fs::remove_dir_all(dir).ok();
+            return; // root reads it anyway
+        }
+    }
+
+    let (left, note) = left_note(&paths, &eza, &Error::new("in use"), true);
+
+    #[cfg(windows)]
+    drop(held);
+    assert!(left, "{note}");
+    assert!(note.contains("open Rustyard again"), "{note}");
+    fs::remove_dir_all(dir).ok();
+}
+
 /// Beside a damaged receipt, "that file" must not read as the receipt.
 #[test]
 fn that_file_in_a_note_is_the_one_that_could_not_be_changed() {

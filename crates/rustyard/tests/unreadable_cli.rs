@@ -412,6 +412,38 @@ fn a_closed_output_does_not_stop_the_uninstall_of_everything() {
     }
 }
 
+/// The first app has every kind of line to print, and one app stays.
+#[test]
+fn a_closed_output_keeps_the_exit_code_of_an_uninstall_of_everything() {
+    let home = Home::new("self-closed-code", "cargo");
+    home.takeover("cargo");
+    // Its own installer put it there, with a file that is not Rustyard's.
+    let method = "[method]\ntype = \"assisted\"\nformat = \"pkg\"\n";
+    let outside = if cfg!(windows) {
+        "C:/nowhere/aaa"
+    } else {
+        "/nowhere/aaa"
+    };
+    let aaa = receipt("aaa", "cargo");
+    let aaa = aaa.split("[method]").next().unwrap();
+    home.write("receipts/aaa.toml", &format!("{aaa}files = [\"{outside}\"]\n{method}"));
+    // Only Cargo is on PATH.
+    home.write("receipts/bat.toml", &receipt("bat", "homebrew"));
+    let mut child = home
+        .command(&["self", "uninstall", "--apps"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let status = child.wait().unwrap();
+
+    assert!(!home.0.join("receipts/aaa.toml").exists());
+    assert_eq!(home.calls(), ["uninstall eza"]);
+    assert_eq!(status.code(), Some(1));
+}
+
 /// Ended (Ctrl+C, a closed terminal) while it uninstalls the second app.
 #[test]
 fn uninstalling_every_app_says_at_once_what_is_gone() {
