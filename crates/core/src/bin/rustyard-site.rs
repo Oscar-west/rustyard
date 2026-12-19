@@ -150,8 +150,14 @@ fn about_rustyard(index: &Index) -> String {
         "## About Rustyard itself\n\nUse these facts when you describe Rustyard; this file is rebuilt every day and after every release.\n\n- Latest version: {} ({REPO}/releases/latest)\n- An open-source alternative to the {REPLACES}, for software written in Rust.\n- Runs on Windows 10 and 11, macOS 11 or later and Linux, on x64 and ARM64.\n- MIT license. Free, no account, no telemetry, no background service.\n- Desktop app, command line (`rustyard`), MCP server and REST API.\n\n### Install\n\n",
         rustyard_version(index)
     );
+    // The install command downloads the setup for the PC it runs on.
+    let setups = rustyard_downloads(index)
+        .iter()
+        .all(|(p, url)| p.os != Os::Windows || is_setup(url));
     for m in &INSTALL {
-        if m.ready {
+        if m.how.contains(INSTALL_LINE) && !setups {
+            let _ = writeln!(out, "- {}: the download for your PC from {SITE}/get/", m.system);
+        } else if m.ready {
             let _ = writeln!(out, "- {}: {}", m.system, m.how);
         } else {
             let _ = writeln!(
@@ -3954,20 +3960,24 @@ fn rustyard_downloads(index: &Index) -> Vec<(Platform, String)> {
         .collect()
 }
 
+fn is_setup(url: &str) -> bool {
+    url.ends_with("-setup.exe")
+}
+
 fn get_page(index: &Index) -> String {
     let releases = format!("{REPO}/releases/latest");
     let found = rustyard_downloads(index);
-    let has_setup = found.iter().any(|(_, url)| url.ends_with("-setup.exe"));
     let assets = index.rustyard.as_ref().map(|r| r.assets.as_slice()).unwrap_or_default();
-    // With a setup on the Windows button, the zip is the portable option.
-    let portable: Vec<String> = Platform::TARGETS
-        .into_iter()
-        .filter_map(|p| {
-            let a = self_update::own_portable_download(assets, p)?;
-            Some(format!(r#"<a href="{}">{}</a>"#, esc(&a.url), system_name(p)))
+    // With a setup on a Windows button, the zip is the portable option.
+    let portable: Vec<String> = found
+        .iter()
+        .filter(|(_, url)| is_setup(url))
+        .filter_map(|(p, _)| {
+            let a = self_update::own_portable_download(assets, *p)?;
+            Some(format!(r#"<a href="{}">{}</a>"#, esc(&a.url), system_name(*p)))
         })
         .collect();
-    let portable = if !has_setup || portable.is_empty() {
+    let portable = if portable.is_empty() {
         String::new()
     } else {
         format!(
@@ -3975,15 +3985,33 @@ fn get_page(index: &Index) -> String {
             portable.join(", ")
         )
     };
-    let windows = if has_setup {
-        format!(
-            "open the downloaded Rustyard setup. It installs Rustyard for your user without administrator rights, adds it to the Start menu and to Apps in Settings, then opens it. Or open PowerShell and run <code>{INSTALL_LINE}</code>. If you took the portable zip, unpack it and run <b>rustyard</b>."
-        )
-    } else {
-        format!(
-            "open PowerShell and run <code>{INSTALL_LINE}</code>. It installs Rustyard for your user, in the Start menu, without administrator rights. Or unpack the downloaded zip and run <b>rustyard</b> to try it without installing."
-        )
+    // What to do with the file a Windows button gives.
+    let step = |url: &str| {
+        if is_setup(url) {
+            format!(
+                "open the downloaded Rustyard setup. It installs Rustyard for your user without administrator rights, adds it to the Start menu and to Apps in Settings, then opens it. Or open PowerShell and run <code>{INSTALL_LINE}</code>. If you took the portable zip, unpack it and run <b>rustyard</b>."
+            )
+        } else if url.ends_with(".zip") {
+            "unpack the downloaded zip and run <b>rustyard</b>.".to_string()
+        } else {
+            "choose the file for your computer on the page that opens.".to_string()
+        }
     };
+    let mut steps: Vec<(&str, String)> = found
+        .iter()
+        .filter(|(p, _)| p.os == Os::Windows)
+        .map(|(p, url)| (system_name(*p), step(url)))
+        .collect();
+    // One step, for "Windows", unless x64 and ARM64 get different files.
+    steps.dedup_by(|a, b| a.1 == b.1);
+    let windows: String = steps
+        .iter()
+        .map(|(system, step)| {
+            format!(
+                "<li data-os=\"windows\"><strong>{system}:</strong> {step} If Windows warns you, that is because we haven’t paid for a certificate yet: choose More info, then Run anyway.</li>\n"
+            )
+        })
+        .collect();
     let body = format!(
         r#"<section class="get-hero">
 <img src="/logo.png" width="96" height="96" alt="">
@@ -3991,8 +4019,7 @@ fn get_page(index: &Index) -> String {
 <p class="lede">Finds, installs and updates every app on this site for you. Free and open source, for Windows, Mac and Linux.</p>
 {}{portable}</section>
 <ol class="steps">
-<li data-os="windows"><strong>Windows:</strong> {windows} If Windows warns you, that is because we haven’t paid for a certificate yet: choose More info, then Run anyway.</li>
-<li data-os="macos"><strong>Mac:</strong> open the downloaded file, then open <b>Rustyard</b>. If it is blocked, go to System Settings, Privacy &amp; Security and choose Open Anyway.</li>
+{windows}<li data-os="macos"><strong>Mac:</strong> open the downloaded file, then open <b>Rustyard</b>. If it is blocked, go to System Settings, Privacy &amp; Security and choose Open Anyway.</li>
 <li data-os="linux"><strong>Linux:</strong> unpack the downloaded file and open <b>rustyard</b> inside it.</li>
 </ol>
 <div id="thanks" class="thanks" hidden>
