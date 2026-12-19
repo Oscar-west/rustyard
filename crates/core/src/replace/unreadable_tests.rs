@@ -616,6 +616,41 @@ fn uninstall_removes_the_names_that_open_its_programs() {
     }
 }
 
+/// A retired name's line has only the file stem of its program, so it reads the
+/// same for two programs called `eza`. The readable receipt tells whose it is.
+#[test]
+fn uninstall_keeps_a_retired_name_of_another_app_whose_program_is_called_the_same() {
+    let [own, others] = ["one", "two"].map(|d| {
+        if cfg!(windows) {
+            format!(r"C:\apps\{d}\eza.exe")
+        } else {
+            format!("/apps/{d}/eza")
+        }
+    });
+    let ls = opens("ls", Mode::Retire, &own);
+    let cat = opens("cat", Mode::Retire, &others);
+    for all in [[ls.clone(), cat.clone()], [cat.clone(), ls]] {
+        let (dir, paths) = paths_in("uninstall-same-stem");
+        let r = app("eza", &[&own], &[]);
+        receipts::save(&paths, &r).unwrap();
+        receipts::save(&paths, &app("fork", &[&others], std::slice::from_ref(&cat))).unwrap();
+        fs::write(paths.receipts.join("other.toml"), "id = [not toml").unwrap();
+        for family in FAMILIES {
+            fs::write(generated(&paths, family), script(family, &all)).unwrap();
+        }
+
+        crate::install::uninstall(&r, &paths, false).unwrap();
+
+        for family in FAMILIES {
+            let left = fs::read_to_string(generated(&paths, family)).unwrap_or_default();
+            let has = |command: &str| left.lines().any(|l| is_for(family, l, command));
+            assert!(has("cat"), "{family:?}: the other app's name is gone: {left}");
+            assert!(!has("ls"), "{family:?}: the removed app's name is left: {left}");
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+}
+
 /// An app installed again over its own damaged receipt has no names in the
 /// new one. Then another receipt goes bad, so `sync` cannot clean up.
 #[test]

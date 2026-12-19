@@ -53,16 +53,21 @@ impl Home {
         std::fs::create_dir_all(home.stubs()).unwrap();
         std::fs::create_dir_all(home.0.join("receipts")).unwrap();
         home.write("config.toml", OFFLINE);
-        let stub = home
+        home.add_stub(manager);
+        home
+    }
+
+    /// Puts `program` on the child's PATH.
+    fn add_stub(&self, program: &str) {
+        let stub = self
             .stubs()
-            .join(format!("{manager}{}", if cfg!(windows) { ".cmd" } else { "" }));
+            .join(format!("{program}{}", if cfg!(windows) { ".cmd" } else { "" }));
         std::fs::write(&stub, STUB).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        home
     }
 
     fn stubs(&self) -> PathBuf {
@@ -119,6 +124,11 @@ impl Home {
             .env("RUSTYARD_HOME", &self.0)
             .env("PATH", self.stubs())
             .env("PATHEXT", ".EXE;.CMD")
+            // Nothing listens there, so a download a test did not expect fails.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("https_proxy", "http://127.0.0.1:9")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
             .current_dir(&self.0);
         cmd
     }
@@ -330,6 +340,102 @@ fn a_leftover_script_stays_while_a_receipt_does_not_read() {
     home.remove("receipts/other.toml");
     home.run(&["list"]);
     assert!(!home.script_file().exists());
+}
+
+/// A newer registry than the bundled one, where eza replaces `ls` and has a
+/// Cargo package and no download. Not called `eza`: the stub says that one is
+/// installed already.
+fn registry_with_a_cargo_package() -> String {
+    json!({
+        "schema": 1,
+        "generated_at": "2099-01-01T00:00:00Z",
+        "apps": [{
+            "manifest": {
+                "name": "eza",
+                "id": "eza",
+                "repository": "https://github.com/eza-community/eza",
+                "category": "terminal",
+                "alternatives_to": ["ls"],
+                "packages": { "cargo": "eza-crate" },
+            },
+            "meta": { "description": "A modern alternative to ls", "rust_percent": 91, "latest_version": "v99.0.0" },
+        }],
+        "incumbents": [{ "id": "ls", "name": "ls", "commands": ["ls"] }],
+    })
+    .to_string()
+}
+
+/// Replacing would fail after the install, so nothing may be installed first.
+#[test]
+fn replace_beside_an_unreadable_receipt_installs_nothing() {
+    for damaged in [false, true] {
+        let home = Home::new("replace-install", "cargo");
+        home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+        std::fs::create_dir_all(home.0.join("cache")).unwrap();
+        home.write("cache/index.json", &registry_with_a_cargo_package());
+        home.add_stub("ls");
+        if damaged {
+            home.write("receipts/other.toml", GARBAGE);
+        }
+
+        let out = home.run(&["replace", "eza", "--yes"]);
+
+        let case = format!("damaged: {damaged}\n{}\ncalls: {:?}", said(&out), home.calls());
+        let installed = home.calls().iter().any(|c| c.starts_with("install --locked"));
+        let receipt = home.0.join("receipts/eza.toml").exists();
+        if !damaged {
+            // The same command does install when every receipt reads.
+            assert_eq!(out.status.code(), Some(0), "{case}");
+            assert!(installed && receipt && home.script_file().exists(), "{case}");
+            assert!(stdout(&out).contains("Undo with"), "{case}");
+            continue;
+        }
+        assert_ne!(out.status.code(), Some(0), "{case}");
+        assert!(stderr(&out).contains("could not be read"), "{case}");
+        assert!(stderr(&out).contains("other.toml"), "{case}");
+        assert!(!installed, "it was installed first: {case}");
+        assert!(!receipt, "a receipt was written: {case}");
+        assert!(!said(&out).contains("Undo with"), "{case}");
+    }
+}
+
+#[test]
+fn restore_beside_an_unreadable_receipt_says_the_way_out_and_it_works() {
+    let takes = |id: &str, name: &str, mode: &str| {
+        format!(
+            "{}\n[[replaces]]\ncommand = \"{name}\"\nmode = \"{mode}\"\nprogram = \"{id}-program\"\n",
+            receipt(id, "cargo")
+        )
+    };
+    for mode in ["redirect", "retire"] {
+        let home = Home::new("restore-way-out", "cargo");
+        home.write("receipts/other.toml", &takes("other", "cat", mode));
+        home.write("receipts/ripgrep.toml", &takes("ripgrep", "grep", "redirect"));
+        home.takeover("cargo");
+        let before = home.script();
+        assert!(before.contains("other-program"), "{before}");
+        home.write("receipts/other.toml", GARBAGE);
+
+        let out = home.run(&["restore", "eza"]);
+
+        assert_ne!(out.status.code(), Some(0), "{mode}: {}", said(&out));
+        assert_eq!(home.script(), before, "{mode}");
+        assert!(
+            stderr(&out).contains("move what could not be read somewhere else"),
+            "{mode}: no way out: {}",
+            said(&out)
+        );
+
+        std::fs::rename(home.0.join("receipts/other.toml"), home.0.join("moved.toml")).unwrap();
+        let out = home.run(&["restore", "eza"]);
+
+        assert_eq!(out.status.code(), Some(0), "{mode}: {}", said(&out));
+        let script = home.script();
+        for gone in ["eza-old-name", "other-program", "'ls'", "ls=", "'cat'", "cat="] {
+            assert!(!script.contains(gone), "{mode}: {gone} is left: {script}");
+        }
+        assert!(script.contains("ripgrep-program"), "{mode}: {script}");
+    }
 }
 
 /// `rustyard mcp` as a client sees it. Killed when dropped.
