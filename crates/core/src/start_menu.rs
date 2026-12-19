@@ -265,4 +265,22 @@ mod tests {
         assert_eq!(own_state(&paths), Own::Missing);
         std::fs::remove_dir_all(dir).ok();
     }
+
+    /// A thread without COM of its own sees the process's shared apartment,
+    /// but only while something keeps that running.
+    #[cfg(windows)]
+    #[test]
+    fn com_keeps_running_after_a_shortcut() {
+        use windows::Win32::System::Com::{APTTYPE, APTTYPE_MTA, APTTYPEQUALIFIER, CoGetApartmentType};
+        let dir = crate::archive::tests::temp_dir("start menu com");
+        create(&dir.join("a.lnk"), &std::env::current_exe().unwrap(), "test").unwrap();
+        let (mut kind, mut qualifier) = (APTTYPE::default(), APTTYPEQUALIFIER::default());
+        // SAFETY: both out-pointers are valid locals.
+        let seen = unsafe { CoGetApartmentType(&mut kind, &mut qualifier) };
+        assert!(
+            seen.is_ok() && kind == APTTYPE_MTA,
+            "COM stopped with the helper: {seen:?}"
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
 }
