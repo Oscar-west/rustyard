@@ -152,10 +152,28 @@ pub fn load(paths: &Paths, id: &str) -> Option<Receipt> {
     parse(&path, &std::fs::read(&path).ok()?)
 }
 
+fn decode(bytes: &[u8]) -> Option<Receipt> {
+    let receipt: Receipt = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+    crate::manifest::is_valid_id(&receipt.id).then_some(receipt)
+}
+
 fn parse(path: &Path, bytes: &[u8]) -> Option<Receipt> {
     let id = path.file_stem()?.to_str()?;
-    let receipt: Receipt = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
-    (crate::manifest::is_valid_id(id) && receipt.id == id).then_some(receipt)
+    let receipt = decode(bytes)?;
+    (receipt.id == id || (cfg!(windows) && receipt.id.eq_ignore_ascii_case(id))).then_some(receipt)
+}
+
+/// Only suggest a filename from a complete receipt with a valid application ID.
+pub fn misfiled_hint(path: &Path) -> Option<String> {
+    let receipt = decode(&std::fs::read(path).ok()?)?;
+    let expected = format!("{}.toml", receipt.id);
+    if path.with_file_name(&expected).try_exists().unwrap_or(true) {
+        Some(format!(
+            "expected {expected}; do not overwrite it. Check which file to keep and move the extra copy outside the receipts folder"
+        ))
+    } else {
+        Some(format!("rename to {expected} if this is the original receipt"))
+    }
 }
 
 /// Read valid receipts and report unreadable, malformed or misfiled ones in
@@ -173,7 +191,10 @@ pub fn scan(paths: &Paths) -> (Vec<Receipt>, Vec<PathBuf>) {
             continue;
         };
         let path = entry.path();
-        if path.extension().is_some_and(|x| x == "toml") {
+        if path
+            .extension()
+            .is_some_and(|x| x == "toml" || (cfg!(windows) && x.eq_ignore_ascii_case("toml")))
+        {
             match std::fs::read(&path).ok().and_then(|bytes| parse(&path, &bytes)) {
                 Some(r) => valid.push(r),
                 None => bad.push(path),

@@ -143,13 +143,22 @@ pub(crate) fn install_self(paths: &Paths) -> Result<self_install::Installed> {
 fn uninstall_receipts(paths: &Paths) -> Result<Vec<receipts::Receipt>> {
     let (apps, bad) = receipts::scan(paths);
     if !bad.is_empty() {
+        if bad.contains(&paths.receipts) {
+            bail!(
+                "Nothing was removed. Check access to the receipts folder {} and retry.",
+                paths.receipts.display()
+            );
+        }
         let files = bad
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|p| match receipts::misfiled_hint(p) {
+                Some(hint) => format!("{} ({hint})", p.display()),
+                None => p.display().to_string(),
+            })
             .collect::<Vec<_>>()
             .join("\n  ");
         bail!(
-            "Nothing was removed. Repair the unreadable or invalid installation receipts and retry:\n  {files}\nTo remove only Rustyard and keep all apps, omit --apps."
+            "Nothing was removed. Check these installation receipts before retrying:\n  {files}\nFor a damaged receipt, reinstall the app to keep a .toml.bad backup, or move the file outside the receipts folder. Rustyard cannot uninstall an app without its receipt.\nTo remove only Rustyard and keep all apps, omit --apps."
         );
     }
     Ok(apps)

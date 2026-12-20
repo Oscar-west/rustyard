@@ -253,6 +253,61 @@ fn an_update_beside_an_unreadable_receipt_moves_the_old_names_without_a_warning(
     home.assert_script_moved();
 }
 
+#[test]
+fn restore_explains_how_to_handle_an_extra_copy_without_overwriting_the_original() {
+    let home = Home::new("extra-copy", "cargo");
+    home.takeover("cargo");
+    let original = home.read("receipts/eza.toml");
+    home.write("receipts/eza - Copy.toml", &original);
+    let out = home.run(&["restore", "eza"]);
+    assert!(!out.status.success(), "{}", said(&out));
+    for hint in ["eza - Copy.toml", "expected eza.toml", "do not overwrite"] {
+        assert!(stderr(&out).contains(hint), "{}", said(&out));
+    }
+    assert_eq!(home.read("receipts/eza.toml"), original);
+    std::fs::rename(home.0.join("receipts/eza - Copy.toml"), home.0.join("copy.toml")).unwrap();
+    let out = home.run(&["restore", "eza"]);
+    assert!(out.status.success(), "{}", said(&out));
+}
+
+#[test]
+fn plain_self_uninstall_leaves_damaged_receipts_alone() {
+    let home = Home::new("keep-damaged", "cargo");
+    home.write("receipts/eza.toml", GARBAGE);
+    let out = home.run(&["self", "uninstall"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(home.read("receipts/eza.toml"), GARBAGE);
+    assert!(home.calls().is_empty());
+}
+
+#[test]
+fn bulk_uninstall_explains_how_to_recover_a_misfiled_receipt() {
+    let home = Home::new("misfiled", "cargo");
+    let original = receipt("ripgrep", "cargo");
+    home.write("receipts/other.toml", &original);
+    let out = home.run(&["self", "uninstall", "--apps"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    for hint in ["other.toml", "ripgrep.toml", "move", "reinstall"] {
+        assert!(stderr(&out).contains(hint), "{}", said(&out));
+    }
+    assert!(home.calls().is_empty());
+    assert_eq!(home.read("receipts/other.toml"), original);
+    std::fs::rename(home.0.join("receipts/other.toml"), home.0.join("receipts/ripgrep.toml")).unwrap();
+    let out = home.run(&["self", "uninstall", "--apps"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(home.calls(), ["uninstall ripgrep"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_case_receipt_agrees_with_individual_lookup_on_windows() {
+    let home = Home::new("mixed-case", "cargo");
+    home.write("receipts/Ripgrep.TOML", &receipt("ripgrep", "cargo"));
+    let out = home.run(&["self", "uninstall", "--apps"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(home.calls(), ["uninstall ripgrep"]);
+}
+
 /// The app was installed again over its own damaged receipt, so the new one
 /// does not know that `ls` opens it. A package has no path of its own: its
 /// command is the registry's first binary (`btm` for bottom), or the id.
