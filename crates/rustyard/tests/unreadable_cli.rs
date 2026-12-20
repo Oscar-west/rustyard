@@ -82,6 +82,15 @@ impl Home {
         self.write(file, &format!("{rest}{more}{end}"));
     }
 
+    /// Exercise name recovery when damage appears after the initial receipt scan.
+    fn damage_during_uninstall(&self) {
+        self.extend_stub(if cfg!(windows) {
+            "echo broken>\"%~dp0..\\receipts\\other.toml\"\r\n"
+        } else {
+            "echo broken > \"${0%/*}/../receipts/other.toml\"\n"
+        });
+    }
+
     fn stubs(&self) -> PathBuf {
         self.0.join("stubs")
     }
@@ -260,6 +269,14 @@ fn an_uninstall_beside_an_unreadable_receipt_gives_back_names_its_receipt_does_n
                 let out = home.run(args);
 
                 let case = format!("{args:?}, {id}, {mode}: {}", said(&out));
+                if args[0] == "self" {
+                    assert_eq!(out.status.code(), Some(1), "{case}");
+                    assert!(stderr(&out).contains("other.toml"), "{case}");
+                    assert!(home.calls().is_empty(), "{case}");
+                    assert!(home.script_file().exists(), "{case}");
+                    assert_eq!(home.read(&format!("receipts/{id}.toml")), receipt(id, "cargo"));
+                    continue;
+                }
                 assert_eq!(out.status.code(), Some(0), "{case}");
                 assert_eq!(home.calls(), [format!("uninstall {id}")], "{case}");
                 assert!(!home.script_file().exists(), "{case}\n{}", home.script());
@@ -451,7 +468,7 @@ fn a_closed_output_does_not_stop_the_uninstall_of_everything() {
         home.takeover("cargo");
         home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
         if damaged {
-            home.write("receipts/other.toml", GARBAGE);
+            home.damage_during_uninstall();
         }
         // Not running, so it goes at once.
         let own = home
@@ -610,7 +627,7 @@ fn a_second_try_still_tells_of_a_damaged_receipt() {
         // Also tried again, but it never had an old name.
         home.write("receipts/fd.toml", &receipt("fd", "cargo"));
         home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
-        home.write("receipts/other.toml", GARBAGE);
+        home.damage_during_uninstall();
         let other = if cfg!(windows) { "replace.sh" } else { "replace.ps1" };
         std::fs::create_dir(home.0.join(other)).unwrap();
         home.extend_stub(if cfg!(windows) {
@@ -712,7 +729,7 @@ fn uninstalling_every_app_tells_of_each_apps_own_names() {
         home.takeover_by("eza", "cargo", "redirect", "eza");
         home.write("receipts/bat.toml", &receipt("bat", "cargo"));
         home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
-        home.write("receipts/other.toml", GARBAGE);
+        home.damage_during_uninstall();
         // Waits with bat until the test has blocked the script.
         home.extend_stub(if cfg!(windows) {
             ":w\r\nif \"%~2\"==\"bat\" if not exist \"%~dp0go\" goto w\r\n"
@@ -760,7 +777,7 @@ fn uninstalling_every_app_ends_with_the_profiles_also_with_a_closed_output() {
         let home = Home::new("self-bashrc", "cargo");
         home.takeover("cargo");
         home.write("receipts/ripgrep.toml", &receipt("ripgrep", "cargo"));
-        home.write("receipts/other.toml", GARBAGE);
+        home.damage_during_uninstall();
         let dirs = if cfg!(target_os = "macos") {
             &["Library/Application Support"][..]
         } else {

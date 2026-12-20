@@ -126,6 +126,7 @@ pub enum SelfCommand {
     Uninstall {
         /// Also uninstall the apps Rustyard installed, except those that came
         /// with an installer of their own: remove these under Installed apps.
+        /// Invalid receipts stop removal before it starts.
         #[arg(long)]
         apps: bool,
     },
@@ -137,6 +138,21 @@ pub(crate) fn install_self(paths: &Paths) -> Result<self_install::Installed> {
         bail!("cannot find where Rustyard is installed");
     };
     self_install::install(paths, VERSION, &exe)
+}
+
+fn uninstall_receipts(paths: &Paths) -> Result<Vec<receipts::Receipt>> {
+    let (apps, bad) = receipts::scan(paths);
+    if !bad.is_empty() {
+        let files = bad
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n  ");
+        bail!(
+            "Nothing was removed. Repair the unreadable or invalid installation receipts and retry:\n  {files}\nTo remove only Rustyard and keep all apps, omit --apps."
+        );
+    }
+    Ok(apps)
 }
 
 /// Needs neither the registry nor the network.
@@ -158,7 +174,7 @@ fn run_self(cmd: SelfCommand) -> Result<()> {
             let mut names_left = false;
             if apps {
                 let (mut notes, mut again, mut first) = (Vec::new(), Vec::new(), Vec::new());
-                for r in receipts::load_all(&paths) {
+                for r in uninstall_receipts(&paths)? {
                     match install::remove(&r, &paths, true) {
                         Ok(out) => {
                             let had_names = replace::has_names(&paths, &r);
@@ -1004,6 +1020,24 @@ mod tests {
         assert!(
             help.contains("except those that came with an installer of their own"),
             "{help}"
+        );
+    }
+
+    #[test]
+    fn bulk_uninstall_reports_all_bad_receipts_before_removing_anything() {
+        let dir = std::env::temp_dir().join(format!("rustyard-test-bulk-{}", std::process::id()));
+        let paths = Paths::under(dir.clone());
+        assert!(uninstall_receipts(&paths).unwrap().is_empty());
+        std::fs::create_dir_all(&paths.receipts).unwrap();
+        for name in ["one.toml", "two.toml"] {
+            std::fs::write(paths.receipts.join(name), "broken = [").unwrap();
+        }
+        let result = uninstall_receipts(&paths);
+        std::fs::remove_dir_all(dir).unwrap();
+        let message = result.unwrap_err().to_string();
+        assert!(
+            message.contains("one.toml") && message.contains("two.toml"),
+            "{message}"
         );
     }
 
