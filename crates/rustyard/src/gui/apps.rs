@@ -298,6 +298,15 @@ pub(super) fn seed(id: &str) -> u32 {
         .fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
 }
 
+fn filter_button<'a>(label: impl text::IntoFragment<'a>, active: bool, message: Message) -> Element<'a, Message> {
+    button(text(label).size(13).height(FILL).align_y(Alignment::Center))
+        .height(32)
+        .padding([0, 12])
+        .style(style::filter(active))
+        .on_press(message)
+        .into()
+}
+
 fn empty_search<'a>(query: &str) -> Element<'a, Message> {
     muted(format!(
         "Nothing found for “{}”. Try what the software does, like “search” or “terminal”, or a program you use now.",
@@ -1065,10 +1074,55 @@ impl Rustyard {
 
     /// What a search found, the closest first.
     fn results(&self) -> Element<'_, Message> {
-        let hits = search::search(&self.index, &self.query, Some(self.host.platform.os));
-        let count = hits.len();
-        if hits.is_empty() {
+        let os = self.host.platform.os;
+        let mut hits = search::search(&self.index, &self.query, Some(os));
+        let filters = self.search_filters;
+        let active = filters.desktop || filters.current_os;
+        if hits.is_empty() && !active {
             return empty_search(&self.query);
+        }
+        let total = hits.len();
+        if active {
+            hits.retain(|hit| filters.matches(hit.app, os));
+        }
+        let count = hits.len();
+        let mut controls = row![
+            filter_button(
+                "Desktop apps only",
+                filters.desktop,
+                Message::FilterSearch(SearchFilters {
+                    desktop: !filters.desktop,
+                    ..filters
+                }),
+            ),
+            filter_button(
+                format!("For {}", os.label()),
+                filters.current_os,
+                Message::FilterSearch(SearchFilters {
+                    current_os: !filters.current_os,
+                    ..filters
+                }),
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        if active {
+            controls = controls.push(
+                button(text("Clear filters").size(13))
+                    .style(style::link)
+                    .on_press(Message::FilterSearch(SearchFilters::default())),
+            );
+        }
+        let controls = controls.wrap().vertical_spacing(6);
+        if count == 0 {
+            let hint = if total == 0 {
+                empty_search(&self.query)
+            } else {
+                muted("No results match these filters. Clear filters to see the full list.")
+                    .size(14)
+                    .into()
+            };
+            return column![controls, hint].spacing(16).into();
         }
         let rows: Vec<Element<'_, Message>> = hits
             .into_iter()
@@ -1080,6 +1134,7 @@ impl Rustyard {
                 1 => format!("1 result for “{}”", self.query.trim()),
                 n => format!("{n} results for “{}”", self.query.trim()),
             }),
+            controls,
             list(rows, [2, 0]),
             self.more_button(count),
         ]
@@ -1121,16 +1176,11 @@ impl Rustyard {
         )
         .padding(3)
         .style(style::segments);
-        let desktop = button(
-            text("Desktop apps only")
-                .size(13)
-                .height(FILL)
-                .align_y(Alignment::Center),
-        )
-        .height(32)
-        .padding([0, 12])
-        .style(style::filter(self.desktop_only))
-        .on_press(Message::DesktopOnly(!self.desktop_only));
+        let desktop = filter_button(
+            "Desktop apps only",
+            self.desktop_only,
+            Message::DesktopOnly(!self.desktop_only),
+        );
         let head = column![
             row![
                 text(title)

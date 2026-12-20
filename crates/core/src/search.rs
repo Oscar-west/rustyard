@@ -103,6 +103,10 @@ pub fn search<'a>(index: &'a Index, query: &str, os: Option<Os>) -> Vec<Hit<'a>>
                         {
                             score = 800 + if alt.relation() == Relation::Direct { 50 } else { 0 };
                             replaces = Some((index.incumbent_name(alt.name()).to_string(), alt.relation()));
+                            // A later partial match must not displace a direct one.
+                            if alt.relation() == Relation::Direct {
+                                break;
+                            }
                         }
                     }
                 }
@@ -227,6 +231,17 @@ mod tests {
             .first()
             .map(|h| h.app.id().to_string())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn multiword_search_prefers_direct_in_either_manifest_order() {
+        let mut index = index();
+        index.apps.retain(|app| app.id() == "bandwhich");
+        for _ in 0..2 {
+            let hits = search(&index, "nethogs iftop", None);
+            assert_eq!(hits[0].replaces.as_ref().unwrap().1, Relation::Direct);
+            index.apps[0].manifest.alternatives_to.reverse();
+        }
     }
 
     #[test]
