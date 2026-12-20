@@ -347,25 +347,25 @@ fn an_update_that_fails_still_tries_every_app_and_ends_with_1() {
 /// A script would take 0 for done, and nothing was.
 #[test]
 fn a_question_nobody_can_answer_ends_with_1() {
-    for args in [
-        &["install", "eza"][..],
-        &["replace", "eza"],
-        &["update", "eza"],
-        &["uninstall", "eza"],
+    for (args, installed) in [
+        (&["install", "eza"][..], false),
+        (&["replace", "eza"], false),
+        (&["replace", "eza"], true),
+        (&["update", "eza"], true),
+        (&["uninstall", "eza"], true),
     ] {
         let home = Home::new("no-answer", "cargo");
         home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
         std::fs::create_dir_all(home.0.join("cache")).unwrap();
         home.write("cache/index.json", &registry_with_a_cargo_package());
         home.add_stub("ls");
-        let installed = matches!(args[0], "update" | "uninstall");
         if installed {
             home.write("receipts/eza.toml", &receipt("eza", "cargo"));
         }
 
         let out = home.run(args);
 
-        let case = format!("{args:?}: {}", said(&out));
+        let case = format!("{args:?}, installed: {installed}: {}", said(&out));
         assert_eq!(out.status.code(), Some(1), "{case}");
         assert!(
             stderr(&out).contains("Refusing without confirmation; pass --yes."),
