@@ -338,8 +338,7 @@ impl Rustyard {
                 .on_press(Message::Launch(id))
                 .into();
         }
-        let available = app.supports(self.host.platform.os) || matches!(self.plans.get(&id), Some(Ok(_)));
-        if !available {
+        if !self.available_here(app) {
             return faint(format!("Not for {}", self.host.platform.os.label()))
                 .size(12)
                 .into();
@@ -1083,7 +1082,7 @@ impl Rustyard {
         }
         let total = hits.len();
         if active {
-            hits.retain(|hit| filters.matches(hit.app, os));
+            hits.retain(|hit| self.matches_search_filters(hit.app));
         }
         let count = hits.len();
         let mut controls = row![
@@ -1280,7 +1279,7 @@ impl Rustyard {
                 } else {
                     out.push(wide("Open", style::primary).on_press(Message::Launch(id.into())).into());
                 }
-            } else if app.supports(self.host.platform.os) || matches!(self.plans.get(id), Some(Ok(_))) {
+            } else if self.available_here(app) {
                 out.push(
                     wide("Install", style::primary)
                         .on_press(Message::Install(vec![id.into()], Intent::Copy))

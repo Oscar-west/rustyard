@@ -330,9 +330,14 @@ struct SearchFilters {
     current_os: bool,
 }
 
-impl SearchFilters {
-    fn matches(self, app: &App, os: Os) -> bool {
-        (!self.desktop || app.manifest.gui) && (!self.current_os || app.supports(os))
+impl Rustyard {
+    fn available_here(&self, app: &App) -> bool {
+        app.supports(self.host.platform.os) || matches!(self.plans.get(app.id()), Some(Ok(_)))
+    }
+
+    fn matches_search_filters(&self, app: &App) -> bool {
+        (!self.search_filters.desktop || app.manifest.gui)
+            && (!self.search_filters.current_os || self.available_here(app))
     }
 }
 
@@ -1446,7 +1451,7 @@ mod tests {
         candidate.meta.platforms.clear();
         candidate.manifest.gui = false;
         let _ = app.update(Message::Query("editor".into()));
-        assert!(app.search_filters.matches(&candidate, os));
+        assert!(app.matches_search_filters(&candidate));
         let _ = app.update(Message::More);
         let _ = app.update(Message::FilterSearch(SearchFilters {
             desktop: true,
@@ -1454,13 +1459,32 @@ mod tests {
         }));
         assert_eq!(app.shown, PAGE);
         candidate.manifest.gui = true;
-        assert!(!app.search_filters.matches(&candidate, os));
+        assert!(!app.matches_search_filters(&candidate));
+        let id = candidate.id().to_owned();
+        app.plans.insert(id.clone(), Err("no package".into()));
+        assert!(!app.matches_search_filters(&candidate));
+        let plan = Plan {
+            id: id.clone(),
+            name: candidate.manifest.name.clone(),
+            version: "1".into(),
+            action: Action::Package {
+                manager: Manager::Cargo,
+                package: id.clone(),
+                update: false,
+            },
+            verification: Verification::PackageManager,
+            notes: vec![],
+            elevated: false,
+        };
+        app.plans.insert(id.clone(), Ok(plan));
+        assert!(app.matches_search_filters(&candidate));
+        app.plans.remove(&id);
         candidate.meta.platforms.push(os);
-        assert!(app.search_filters.matches(&candidate, os));
+        assert!(app.matches_search_filters(&candidate));
         candidate.manifest.gui = false;
-        assert!(!app.search_filters.matches(&candidate, os));
+        assert!(!app.matches_search_filters(&candidate));
         let _ = app.update(Message::FilterSearch(SearchFilters::default()));
-        assert!(app.search_filters.matches(&candidate, os));
+        assert!(app.matches_search_filters(&candidate));
         assert_eq!(app.query, "editor");
     }
 
