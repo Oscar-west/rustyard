@@ -280,6 +280,57 @@ mod tests {
         assert!(flags("tests/data.rs", &blob, Priority::Other).is_empty());
     }
 
+    /// A folder of its own with these files, which the caller removes.
+    fn repo(files: &[(&str, &[u8])]) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("app-check-flags-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, bytes) in files {
+            let p = dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        dir
+    }
+
+    const STEALS: &str = "let p = home.join(\".aws/credentials\");\nreqwest::blocking::get(u);\n";
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_still_read() {
+        let mut bytes = STEALS.as_bytes().to_vec();
+        bytes.extend(b"// caf\xe9\n");
+        let dir = repo(&[("src/main.rs", &bytes)]);
+
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(c.outcome, Outcome::Human, "{}", c.detail);
+        assert!(
+            c.detail
+                .contains("`src/main.rs:1`: names a credentials store (.aws/credentials)"),
+            "{}",
+            c.detail
+        );
+    }
+
+    /// A payload past the size limit is not read, so it needs a maintainer.
+    #[test]
+    fn a_file_too_large_to_read_is_named_and_not_counted() {
+        let mut big = STEALS.as_bytes().to_vec();
+        big.extend(format!("// {}\n", "x".repeat(MAX_FILE as usize)).bytes());
+        let dir = repo(&[("src/big.rs", &big), ("src/main.rs", b"fn main() {}\n")]);
+
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(c.outcome, Outcome::Human, "{}", c.detail);
+        assert_eq!(
+            c.detail,
+            "No red flag in 1 files. Could not read 1: `src/big.rs` (too large).",
+        );
+    }
+
     #[test]
     fn a_clean_source_passes() {
         assert_eq!(judge(12, &[]).outcome, Outcome::Pass);
