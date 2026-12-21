@@ -353,6 +353,71 @@ mod tests {
         );
     }
 
+    // PowerShell runs a UTF-16 script with a BOM as it runs UTF-8.
+    const DECODE_RUN: &str = "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p)))\r\n";
+    const RUNS: &str = "`install.ps1:1`: runs what it decodes (FromBase64String)";
+
+    fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
+        let mut bytes = if big_endian { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+        for u in text.encode_utf16() {
+            bytes.extend(if big_endian { u.to_be_bytes() } else { u.to_le_bytes() });
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_utf8_script_that_runs_what_it_decodes_is_found() {
+        let dir = repo(&[("install.ps1", DECODE_RUN.as_bytes())]);
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(c.outcome, Outcome::Human, "{}", c.detail);
+        assert_eq!(c.detail, RUNS);
+    }
+
+    #[test]
+    fn a_utf16_script_that_runs_what_it_decodes_is_found() {
+        for big_endian in [false, true] {
+            let dir = repo(&[("install.ps1", &utf16(DECODE_RUN, big_endian))]);
+            let c = check(&dir);
+            std::fs::remove_dir_all(&dir).ok();
+            assert_ne!(c.outcome, Outcome::Pass, "big endian: {big_endian}: {}", c.detail);
+            assert_eq!(c.detail, RUNS, "big endian: {big_endian}");
+        }
+    }
+
+    /// Zero bytes in a file with no UTF-16 mark: the rules can't read it.
+    #[test]
+    fn a_file_with_zero_bytes_is_named_and_not_counted() {
+        let mut bytes = STEALS.as_bytes().to_vec();
+        bytes.push(0);
+        let dir = repo(&[("src/main.rs", &bytes), ("src/ok.rs", b"fn ok() {}\n")]);
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(c.outcome, Outcome::Human, "{}", c.detail);
+        assert_eq!(
+            c.detail,
+            "No red flag in 1 files. Could not read 1: `src/main.rs` (not text)."
+        );
+    }
+
+    #[test]
+    fn the_size_limit_edges() {
+        let mut at = STEALS.as_bytes().to_vec();
+        at.resize(MAX_FILE as usize, b' ');
+        let dir = repo(&[("src/main.rs", &at)]);
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(c.detail.contains("names a credentials store"), "{}", c.detail);
+        assert!(!c.detail.contains("Could not read"), "{}", c.detail);
+
+        at.push(b' ');
+        let dir = repo(&[("src/main.rs", &at)]);
+        let c = check(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(c.outcome, Outcome::Human, "{}", c.detail);
+        assert!(c.detail.contains("`src/main.rs` (too large)"), "{}", c.detail);
+    }
+
     #[test]
     fn a_clean_source_passes() {
         assert_eq!(judge(12, &[], &[]).outcome, Outcome::Pass);
