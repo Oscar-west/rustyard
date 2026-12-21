@@ -112,10 +112,12 @@ pub fn check(src: &Path) -> Check {
             Ok(m) if m.len() > MAX_FILE => Err("too large".to_string()),
             _ => std::fs::read(&full).map_err(|e| e.to_string()),
         };
-        match bytes.and_then(|b| text(&b).map_err(str::to_string)) {
-            Ok(text) => {
+        match bytes.and_then(|b| texts(&b).map_err(str::to_string)) {
+            Ok(texts) => {
                 read += 1;
-                found.extend(scan(&name, &text, &priority));
+                for text in texts {
+                    found.extend(scan(&name, &text, &priority));
+                }
             }
             Err(why) => missed.push(format!("`{}` ({why})", crate::plain(&name))),
         }
@@ -123,10 +125,11 @@ pub fn check(src: &Path) -> Check {
     judge(read, &found, &missed)
 }
 
-/// The text the rules read. Not UTF-8 is no reason to look away: a file
-/// with a UTF-16 mark is decoded, as PowerShell runs it, and one with other
-/// zero bytes is not text the rules could match.
-fn text(bytes: &[u8]) -> Result<String, &'static str> {
+/// The texts the rules read. Not UTF-8 is no reason to look away: a file
+/// with a UTF-16 mark is read as UTF-16, as PowerShell runs it, and as UTF-8
+/// too, as bash runs it; one with other zero bytes is not text the rules
+/// could match.
+fn texts(bytes: &[u8]) -> Result<Vec<String>, &'static str> {
     let utf16 = |big_endian: bool| {
         let units: Vec<u16> = bytes[2..]
             .chunks(2)
@@ -141,11 +144,12 @@ fn text(bytes: &[u8]) -> Result<String, &'static str> {
             .collect();
         String::from_utf16_lossy(&units)
     };
+    let utf8 = || String::from_utf8_lossy(bytes).into_owned();
     match bytes {
-        [0xFF, 0xFE, ..] => Ok(utf16(false)),
-        [0xFE, 0xFF, ..] => Ok(utf16(true)),
+        [0xFF, 0xFE, ..] => Ok(vec![utf16(false), utf8()]),
+        [0xFE, 0xFF, ..] => Ok(vec![utf16(true), utf8()]),
         _ if bytes.contains(&0) => Err("not text"),
-        _ => Ok(String::from_utf8_lossy(bytes).into_owned()),
+        _ => Ok(vec![utf8()]),
     }
 }
 
