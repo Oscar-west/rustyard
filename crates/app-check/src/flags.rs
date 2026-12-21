@@ -100,34 +100,40 @@ pub fn check(src: &Path) -> Check {
     collect::walk(src, src, &mut paths);
     let macro_dirs = collect::macro_dirs(src, &paths);
     let mut found = Vec::new();
+    let mut missed = Vec::new();
     let mut read = 0;
     for rel in &paths {
         let Some(priority) = collect::priority(rel, &macro_dirs) else {
             continue;
         };
-        let full = src.join(rel);
-        if std::fs::metadata(&full).map_or(true, |m| m.len() > MAX_FILE) {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&full) else {
-            continue;
-        };
-        read += 1;
         let name = rel.to_string_lossy().replace('\\', "/");
-        found.extend(scan(&name, &text, &priority));
+        let full = src.join(rel);
+        let bytes = match std::fs::metadata(&full) {
+            Ok(m) if m.len() > MAX_FILE => Err("too large".to_string()),
+            _ => std::fs::read(&full).map_err(|e| e.to_string()),
+        };
+        match bytes {
+            Ok(bytes) => {
+                read += 1;
+                // Not UTF-8 is no reason to look away: the rules match text.
+                found.extend(scan(&name, &String::from_utf8_lossy(&bytes), &priority));
+            }
+            Err(why) => missed.push(format!("`{}` ({why})", crate::plain(&name))),
+        }
     }
-    judge(read, &found)
+    judge(read, &found, &missed)
 }
 
-fn judge(read: usize, found: &[String]) -> Check {
-    if found.is_empty() {
+/// A file the rules did not read could hold anything, so it is never a pass.
+fn judge(read: usize, found: &[String], missed: &[String]) -> Check {
+    if found.is_empty() && missed.is_empty() {
         return Check::new(FLAGS, Outcome::Pass, format!("No red flag in {read} files."));
     }
-    let shown: Vec<&str> = found.iter().take(8).map(String::as_str).collect();
-    let more = found.len() - shown.len();
-    Check::new(
-        FLAGS,
-        Outcome::Human,
+    let mut detail = if found.is_empty() {
+        format!("No red flag in {read} files.")
+    } else {
+        let shown: Vec<&str> = found.iter().take(8).map(String::as_str).collect();
+        let more = found.len() - shown.len();
         format!(
             "{}{}",
             shown.join("; "),
@@ -136,8 +142,24 @@ fn judge(read: usize, found: &[String]) -> Check {
             } else {
                 String::new()
             }
-        ),
-    )
+        )
+    };
+    if !missed.is_empty() {
+        let shown: Vec<&str> = missed.iter().take(8).map(String::as_str).collect();
+        let more = missed.len() - shown.len();
+        let and = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        let gap = if found.is_empty() { " " } else { ". " };
+        detail.push_str(&format!(
+            "{gap}Could not read {}: {}{and}.",
+            missed.len(),
+            shown.join(", ")
+        ));
+    }
+    Check::new(FLAGS, Outcome::Human, detail)
 }
 
 fn scan(name: &str, text: &str, priority: &Priority) -> Vec<String> {
@@ -333,7 +355,10 @@ mod tests {
 
     #[test]
     fn a_clean_source_passes() {
-        assert_eq!(judge(12, &[]).outcome, Outcome::Pass);
-        assert_eq!(judge(12, &["x".into()]).outcome, Outcome::Human);
+        assert_eq!(judge(12, &[], &[]).outcome, Outcome::Pass);
+        assert_eq!(judge(12, &["x".into()], &[]).outcome, Outcome::Human);
+        let both = judge(12, &["x".into()], &["`y.rs` (too large)".into()]);
+        assert_eq!(both.outcome, Outcome::Human);
+        assert_eq!(both.detail, "x. Could not read 1: `y.rs` (too large).");
     }
 }
