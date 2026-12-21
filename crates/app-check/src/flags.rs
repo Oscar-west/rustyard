@@ -112,16 +112,41 @@ pub fn check(src: &Path) -> Check {
             Ok(m) if m.len() > MAX_FILE => Err("too large".to_string()),
             _ => std::fs::read(&full).map_err(|e| e.to_string()),
         };
-        match bytes {
-            Ok(bytes) => {
+        match bytes.and_then(|b| text(&b).map_err(str::to_string)) {
+            Ok(text) => {
                 read += 1;
-                // Not UTF-8 is no reason to look away: the rules match text.
-                found.extend(scan(&name, &String::from_utf8_lossy(&bytes), &priority));
+                found.extend(scan(&name, &text, &priority));
             }
             Err(why) => missed.push(format!("`{}` ({why})", crate::plain(&name))),
         }
     }
     judge(read, &found, &missed)
+}
+
+/// The text the rules read. Not UTF-8 is no reason to look away: a file
+/// with a UTF-16 mark is decoded, as PowerShell runs it, and one with other
+/// zero bytes is not text the rules could match.
+fn text(bytes: &[u8]) -> Result<String, &'static str> {
+    let utf16 = |big_endian: bool| {
+        let units: Vec<u16> = bytes[2..]
+            .chunks(2)
+            .map(|c| {
+                let pair = [c[0], c.get(1).copied().unwrap_or(0)];
+                if big_endian {
+                    u16::from_be_bytes(pair)
+                } else {
+                    u16::from_le_bytes(pair)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, ..] => Ok(utf16(false)),
+        [0xFE, 0xFF, ..] => Ok(utf16(true)),
+        _ if bytes.contains(&0) => Err("not text"),
+        _ => Ok(String::from_utf8_lossy(bytes).into_owned()),
+    }
 }
 
 /// A file the rules did not read could hold anything, so it is never a pass.
