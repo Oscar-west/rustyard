@@ -689,8 +689,8 @@ fn an_app_the_user_had_stays_theirs_until_they_uninstall_it() {
 }
 
 /// A registry where eza has a direct download for every system, and a Cargo
-/// package the stub says is installed. Downloads are plain HTTP, so Rustyard
-/// refuses them before it connects.
+/// package the stub says is installed. Downloads are from `.invalid`, a name
+/// that never resolves, so none reaches a server.
 fn registry_with_a_download() -> String {
     let assets: Vec<_> = [
         "x86_64-pc-windows-msvc.zip",
@@ -701,7 +701,7 @@ fn registry_with_a_download() -> String {
         "aarch64-apple-darwin.tar.gz",
     ]
     .iter()
-    .map(|t| json!({ "name": format!("eza-v99.0.0-{t}"), "url": format!("http://offline.invalid/eza-{t}"), "size": 1000 }))
+    .map(|t| json!({ "name": format!("eza-v99.0.0-{t}"), "url": format!("https://offline.invalid/eza-{t}"), "size": 1000 }))
     .collect();
     let mut index: Value = serde_json::from_str(&registry_with_a_cargo_package().replace("eza-crate", "eza")).unwrap();
     index["apps"][0]["meta"]["assets"] = json!(assets);
@@ -727,10 +727,11 @@ fn with_package_managers_off_an_install_downloads_and_finds_no_copy() {
 
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
     assert!(
-        stderr(&out).contains("refusing non-HTTPS URL http://offline.invalid/eza-"),
-        "{}",
+        stdout(&out).starts_with("eza 99.0.0"),
+        "the test registry is used: {}",
         said(&out)
     );
+    assert!(stderr(&out).contains("(https://offline.invalid/eza-"), "{}", said(&out));
     assert!(!said(&out).contains("--adopt"), "{}", said(&out));
     assert!(home.calls().is_empty(), "{:?}", home.calls());
 
