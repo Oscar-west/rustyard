@@ -256,13 +256,18 @@ fn with_package_managers_off_a_copy_found_here_is_not_offered() {
     };
     let _ = app.update(Message::Present(vec![here]));
     assert!(app.unmanaged(&id).is_some());
+    let app_entry = app.index.app(&id).unwrap().clone();
+    assert!(Rustyard::found_here(&app.config, None, &app.present, &app_entry).is_some());
 
     let _ = app.update(Message::UsePackageManagers(false));
 
     assert!(app.unmanaged(&id).is_none(), "Manage is still offered");
-    let app_entry = app.index.app(&id).unwrap().clone();
     let plan = app.planner()(&app_entry);
     assert!(!plan.is_ok_and(|p| p.adopts()), "it would manage the copy");
+    assert!(
+        Rustyard::found_here(&app.config, None, &app.present, &app_entry).is_none(),
+        "the planner would ask the package manager about the copy"
+    );
     assert_eq!(app.update(Message::Scan).units(), 1, "only the programs are looked for");
     assert_eq!(
         app.update(Message::UsePackageManagers(true)).units(),
