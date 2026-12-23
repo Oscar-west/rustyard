@@ -8,6 +8,7 @@ use crate::{Result, bail};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -208,11 +209,12 @@ impl Manager {
     }
 
     /// Those of `pkgs` that are already on this computer. Asks once for them
-    /// all: [`Manager::has_installed`] can take a second for each.
-    pub fn installed_of<'a>(self, pkgs: &[&'a str]) -> Vec<&'a str> {
+    /// all: [`Manager::has_installed`] can take a second for each. A manager
+    /// that gives no answer in time is [`TimedOut`].
+    pub fn installed_of<'a>(self, pkgs: &[&'a str]) -> std::result::Result<Vec<&'a str>, TimedOut> {
         let (program, args): (&str, &[&str]) = match self {
             // Reads the disk only.
-            Manager::Scoop => return pkgs.iter().copied().filter(|p| self.has_installed(p)).collect(),
+            Manager::Scoop => return Ok(pkgs.iter().copied().filter(|p| self.has_installed(p)).collect()),
             Manager::Winget => ("winget", &["list", "--source", "winget", "--disable-interactivity"]),
             Manager::Homebrew => ("brew", &["list", "--formula", "--full-name"]),
             Manager::HomebrewCask => ("brew", &["list", "--cask", "--full-name"]),
@@ -222,8 +224,8 @@ impl Manager {
             Manager::Pacman => ("pacman", &["-Qq"]),
             Manager::CargoBinstall | Manager::Cargo => ("cargo", &["install", "--list"]),
         };
-        let out = query(program, args).unwrap_or_default();
-        self.listed(&out, pkgs, |p| self.has_installed(p))
+        let out = query_in_time(program, args)?.unwrap_or_default();
+        Ok(self.listed(&out, pkgs, |p| self.has_installed(p)))
     }
 
     /// Those of `pkgs` in the list `out`, where `confirm` asks for one alone.
@@ -586,16 +588,66 @@ pub(crate) fn nothing_newer(args: &[String], code: Option<i32>) -> bool {
     args.first().is_some_and(|a| a == "upgrade") && code == Some(0x8A15_002B_u32 as i32)
 }
 
-/// Ask a manager something. Its answer, or `None` if that is no, an error, or
-/// the program is missing. Changes nothing and shows no window.
+/// How long a question to a package manager may take. `winget list` answers
+/// in a few seconds, and in about 15 when it first refreshes its catalog; a
+/// WinGet that waits for its own update or another winget's lock answers
+/// never. Installs, updates and removals have no limit: they can take long.
+pub const QUESTION_LIMIT: Duration = Duration::from_secs(30);
+
+/// A manager gave no answer within [`QUESTION_LIMIT`], and was ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimedOut;
+
+/// Ask a manager something. Its answer, or `None` if that is no, an error,
+/// the program is missing, or it gave no answer in time. Changes nothing and
+/// shows no window.
 fn query(program: &str, args: &[&str]) -> Option<String> {
-    let out = quiet(program, args)?
+    query_in_time(program, args).ok().flatten()
+}
+
+/// Like [`query`], telling a manager that gave no answer in time apart.
+fn query_in_time(program: &str, args: &[&str]) -> std::result::Result<Option<String>, TimedOut> {
+    match quiet(program, args) {
+        Some(mut cmd) => answer_within(&mut cmd, QUESTION_LIMIT),
+        None => Ok(None),
+    }
+}
+
+/// What `cmd` prints if it succeeds within `limit`. Past it the process is
+/// ended, so that a hung manager does not stay behind.
+fn answer_within(cmd: &mut Command, limit: Duration) -> std::result::Result<Option<String>, TimedOut> {
+    let deadline = Instant::now() + limit;
+    let Ok(mut child) = cmd
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .spawn()
+    else {
+        return Ok(None);
+    };
+    let mut stdout = child.stdout.take();
+    let (sent, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(s) = stdout.as_mut() {
+            let _ = std::io::Read::read_to_end(s, &mut out);
+        }
+        let _ = sent.send(out);
+    });
+    let out = read.recv_timeout(limit);
+    loop {
+        match (&out, child.try_wait()) {
+            (Ok(out), Ok(Some(status))) => {
+                return Ok(status.success().then(|| String::from_utf8_lossy(out).into_owned()));
+            }
+            (Ok(_), Ok(None)) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            (Ok(_), Err(_)) => return Ok(None),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(TimedOut);
+            }
+        }
+    }
 }
 
 /// What a manager said, in English, whether or not it succeeded.
@@ -681,7 +733,7 @@ mod tests {
         let Some(mark) = std::env::var_os("RUSTYARD_TEST_HANGS") else {
             return;
         };
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        std::thread::sleep(std::time::Duration::from_secs(8));
         std::fs::write(mark, "still running").unwrap();
     }
 
@@ -702,12 +754,15 @@ mod tests {
         let started = std::time::Instant::now();
         let answer = answer_within(&mut hanging(&mark), std::time::Duration::from_millis(500));
         let took = started.elapsed();
-        std::thread::sleep(std::time::Duration::from_secs(5));
+        // Past the time the helper would write its mark, had it not been ended:
+        // it started before the call returned.
+        std::thread::sleep(std::time::Duration::from_millis(8500));
 
         let ran_on = mark.exists();
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(answer, Err(TimedOut));
-        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+        // Starting a test program can take seconds on a busy computer.
+        assert!(took < std::time::Duration::from_secs(6), "{took:?}");
         assert!(!ran_on, "the process it started was not ended");
     }
 

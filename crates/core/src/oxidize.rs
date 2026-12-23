@@ -6,7 +6,7 @@
 
 use crate::install::Host;
 use crate::manifest::{Kind, Relation};
-use crate::pkgmgr::{Manager, extensions, is_executable};
+use crate::pkgmgr::{Manager, TimedOut, extensions, is_executable};
 use crate::registry::{App, Incumbent, Index, normalize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -47,32 +47,52 @@ pub struct Present {
     pub package: String,
 }
 
+/// What package managers said they have of the registry's apps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Installed {
+    pub present: Vec<Present>,
+    /// Managers that gave no answer in time, so their apps were not looked for.
+    pub unanswered: Vec<Manager>,
+}
+
 /// Which of `apps` a package manager on this computer has installed. Goes by
 /// the package names in the registry: a program that only shares an app's
 /// name can be something else, and Rustyard could not update it.
-pub fn installed<'a>(apps: impl IntoIterator<Item = &'a App>, host: &Host) -> Vec<Present> {
+pub fn installed<'a>(apps: impl IntoIterator<Item = &'a App>, host: &Host) -> Installed {
     installed_with(apps, host, |m, pkgs| m.installed_of(pkgs))
+}
+
+/// The managers [`installed`] asks about `app`, in the order it asks them.
+pub fn asked(app: &App, host: &Host) -> Vec<Manager> {
+    Manager::preference(host.platform.os)
+        .iter()
+        .copied()
+        .filter(|m| app.manifest.package(*m).is_some() && host.managers().contains(m))
+        .collect()
 }
 
 fn installed_with<'a>(
     apps: impl IntoIterator<Item = &'a App>,
     host: &Host,
-    list: impl Fn(Manager, &[&'a str]) -> Vec<&'a str>,
-) -> Vec<Present> {
+    list: impl Fn(Manager, &[&'a str]) -> Result<Vec<&'a str>, TimedOut>,
+) -> Installed {
     let mut left: Vec<&App> = apps
         .into_iter()
         .filter(|a| a.manifest.kind == Kind::Application)
         .collect();
-    let mut found = Vec::new();
+    let mut found = Installed::default();
     for &m in Manager::preference(host.platform.os) {
         let pkgs: Vec<&str> = left.iter().filter_map(|a| a.manifest.package(m)).collect();
         if pkgs.is_empty() || !host.managers().contains(&m) {
             continue;
         }
-        let have = list(m, &pkgs);
+        let Ok(have) = list(m, &pkgs) else {
+            found.unanswered.push(m);
+            continue;
+        };
         left.retain(|a| {
             let package = a.manifest.package(m).filter(|p| have.contains(p));
-            found.extend(package.map(|p| Present {
+            found.present.extend(package.map(|p| Present {
                 id: a.id().to_string(),
                 manager: m,
                 package: p.to_string(),
@@ -294,8 +314,9 @@ mod tests {
         let host = Host::with_managers(windows, vec![Manager::Winget, Manager::Cargo]);
         let on = |has: &'static [(Manager, &'static str)]| {
             installed_with(&index.apps, &host, move |m, pkgs| {
-                pkgs.iter().copied().filter(|p| has.contains(&(m, *p))).collect()
+                Ok(pkgs.iter().copied().filter(|p| has.contains(&(m, *p))).collect())
             })
+            .present
         };
         // Two managers can have it. The one Rustyard prefers is used.
         let want = Present {

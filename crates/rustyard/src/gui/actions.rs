@@ -329,6 +329,7 @@ impl Rustyard {
             let receipt = installed.iter().find(|r| r.id == app.id());
             // It can be gone since the scan.
             if receipt.is_none()
+                && config.use_package_managers
                 && let Some(here) = present.iter().find(|p| p.id == app.id())
                 && here.manager.has_installed(&here.package)
             {
@@ -336,6 +337,17 @@ impl Rustyard {
             }
             install::plan_for(app, &host, &config, receipt, &pulled).map_err(|e| dates::in_text(&e.to_string()))
         }
+    }
+
+    /// Which registry apps a package manager installed without Rustyard, when
+    /// the user lets Rustyard use package managers. On its own: they can take
+    /// seconds to answer.
+    fn ask_package_managers(&self) -> Task<Message> {
+        if !self.config.use_package_managers {
+            return Task::none();
+        }
+        let (index, host) = (self.index.clone(), self.host.clone());
+        work(move || oxidize::installed(&index.apps, &host).present, Message::Present)
     }
 
     fn sync(&mut self) -> Task<Message> {
@@ -875,9 +887,6 @@ impl Rustyard {
                 }
             }
             Message::Scan => {
-                let (index, host) = (self.index.clone(), self.host.clone());
-                // On its own: package managers can take seconds to answer.
-                let present = work(move || oxidize::installed(&index.apps, &host), Message::Present);
                 let index = self.index.clone();
                 let programs = work(
                     move || {
@@ -898,7 +907,7 @@ impl Rustyard {
                     },
                     Message::Scanned,
                 );
-                return Task::batch([programs, present]);
+                return Task::batch([programs, self.ask_package_managers()]);
             }
             Message::Present(present) => {
                 self.present = present;
@@ -926,6 +935,7 @@ impl Rustyard {
                 self.config.use_package_managers = on;
                 self.plans.clear();
                 self.save_config();
+                return self.ask_package_managers();
             }
             Message::InstallWith(choice) => {
                 self.config.install_with = choice;

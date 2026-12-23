@@ -1245,7 +1245,11 @@ impl Rustyard {
 
     /// The copy of `id` a package manager installed without Rustyard, if any.
     fn unmanaged(&self, id: &str) -> Option<&oxidize::Present> {
-        self.present.iter().find(|p| p.id == id && self.receipt(id).is_none())
+        // The setting says whether Rustyard may use package managers at all.
+        let allowed = self.config.use_package_managers;
+        self.present
+            .iter()
+            .find(|p| allowed && p.id == id && self.receipt(id).is_none())
     }
 
     /// What is happening to `id` right now, if anything.
