@@ -1700,3 +1700,58 @@ fn a_package_install_says_what_it_asks_first() {
         home.calls()
     );
 }
+
+fn home_where_cargo_changes_its_answer(tag: &str, first: bool) -> Home {
+    let home = Home::new(tag, "cargo");
+    home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_cargo_package());
+    home.add_stub("ls");
+    let (when, unix) = if first { ("not exist", "! -e") } else { ("exist", "-e") };
+    home.extend_stub(&if cfg!(windows) {
+        format!(
+            "if \"%~2\"==\"--list\" if {when} \"%~dp0asked\" echo eza-crate v1.0.0:\r\n\
+             if \"%~2\"==\"--list\" type nul > \"%~dp0asked\"\r\n"
+        )
+    } else {
+        format!(
+            "if [ \"$2\" = --list ]; then if [ {unix} \"${{0%/*}}/asked\" ]; then echo 'eza-crate v1.0.0:'; fi; : > \"${{0%/*}}/asked\"; fi\n"
+        )
+    });
+    home
+}
+
+#[test]
+fn an_install_asks_the_manager_again_right_before_it_runs() {
+    let home = home_where_cargo_changes_its_answer("asks-again-install", false);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("eza is already installed with Cargo, but not by Rustyard"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        !home.calls().iter().any(|c| c.starts_with("install --locked")),
+        "{:?}",
+        home.calls()
+    );
+    assert!(!home.0.join("receipts/eza.toml").exists());
+}
+
+#[test]
+fn managing_a_copy_asks_the_manager_again_right_before() {
+    let home = home_where_cargo_changes_its_answer("asks-again-adopt", true);
+
+    let out = home.run(&["install", "eza", "--yes", "--adopt"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("eza is no longer installed with Cargo"),
+        "{}",
+        said(&out)
+    );
+    assert!(!home.0.join("receipts/eza.toml").exists());
+}
