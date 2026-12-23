@@ -688,6 +688,143 @@ fn an_app_the_user_had_stays_theirs_until_they_uninstall_it() {
     }
 }
 
+/// A registry where eza has a direct download for every system, and a Cargo
+/// package the stub says is installed. Downloads are plain HTTP, so Rustyard
+/// refuses them before it connects.
+fn registry_with_a_download() -> String {
+    let assets: Vec<_> = [
+        "x86_64-pc-windows-msvc.zip",
+        "aarch64-pc-windows-msvc.zip",
+        "x86_64-unknown-linux-musl.tar.gz",
+        "aarch64-unknown-linux-musl.tar.gz",
+        "x86_64-apple-darwin.tar.gz",
+        "aarch64-apple-darwin.tar.gz",
+    ]
+    .iter()
+    .map(|t| json!({ "name": format!("eza-v99.0.0-{t}"), "url": format!("http://offline.invalid/eza-{t}"), "size": 1000 }))
+    .collect();
+    let mut index: Value = serde_json::from_str(&registry_with_a_cargo_package().replace("eza-crate", "eza")).unwrap();
+    index["apps"][0]["meta"]["assets"] = json!(assets);
+    index.to_string()
+}
+
+fn home_with_a_download(tag: &str, managers: bool) -> Home {
+    let home = Home::new(tag, "cargo");
+    home.write("config.toml", &format!("{OFFLINE}use_package_managers = {managers}\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_download());
+    home.add_stub("ls");
+    home
+}
+
+/// "Use package managers on this computer" is off: Rustyard asks none of
+/// them, and downloads as it did before managing copies it finds.
+#[test]
+fn with_package_managers_off_an_install_downloads_and_finds_no_copy() {
+    let home = home_with_a_download("managers-off", false);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("refusing non-HTTPS URL http://offline.invalid/eza-"),
+        "{}",
+        said(&out)
+    );
+    assert!(!said(&out).contains("--adopt"), "{}", said(&out));
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+
+    let out = home.run(&["install", "eza", "--yes", "--adopt"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("\"Use package managers on this computer\" is off"),
+        "{}",
+        said(&out)
+    );
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    assert!(!home.0.join("receipts/eza.toml").exists());
+
+    let out = home.run(&["oxidize"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!stdout(&out).contains("Installed without Rustyard"), "{}", said(&out));
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+}
+
+/// With the setting on, it finds the copy, and says first what it waits for.
+#[test]
+fn with_package_managers_on_an_install_says_what_it_asks() {
+    let home = home_with_a_download("managers-on", true);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stdout(&out).contains("Asking Cargo whether eza is installed already"),
+        "{}",
+        said(&out)
+    );
+    assert!(stderr(&out).contains("--adopt"), "{}", said(&out));
+    assert_eq!(home.calls(), ["install --list"]);
+}
+
+/// An app the user chose to manage stays managed when the setting goes off.
+#[test]
+fn with_package_managers_off_a_managed_copy_still_updates() {
+    let home = home_with_a_download("managers-off-update", false);
+    home.write(
+        "receipts/eza.toml",
+        &receipt("eza", "cargo").replace("installed_by = \"rustyard\"", "installed_by = \"user\""),
+    );
+
+    let out = home.run(&["update", "eza", "--yes"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(home.calls(), ["install --locked eza", "install --list"]);
+    assert!(home.read("receipts/eza.toml").contains("installed_by = \"user\""));
+}
+
+/// As the window does, the question says whose copy it is, and how to keep it.
+#[test]
+fn uninstalling_a_copy_the_user_had_says_so_first() {
+    for args in [&["uninstall", "eza"][..], &["uninstall", "eza", "--yes"]] {
+        let home = home_with_a_download("uninstall-theirs", true);
+        home.write(
+            "receipts/eza.toml",
+            &receipt("eza", "cargo").replace("installed_by = \"rustyard\"", "installed_by = \"user\""),
+        );
+
+        let out = home.run(args);
+
+        let case = format!("{args:?}: {}", said(&out));
+        assert!(
+            stdout(&out).contains(
+                "eza was installed with Cargo before Rustyard managed it. To keep it, run `rustyard unmanage eza` instead."
+            ),
+            "{case}"
+        );
+        assert_eq!(home.0.join("receipts/eza.toml").exists(), args.len() == 2, "{case}");
+    }
+}
+
+#[test]
+fn replace_that_stops_for_a_copy_says_to_replace_again() {
+    let home = home_with_a_download("replace-copy", true);
+
+    let out = home.run(&["replace", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains(
+            "`rustyard install eza --yes --adopt` lets Rustyard manage that copy. Then run `rustyard replace eza` again."
+        ),
+        "{}",
+        said(&out)
+    );
+    assert!(!home.script_file().exists());
+}
+
 /// The app and its receipt are gone, so an uninstall worked, and it says what
 /// it could not clean up. The next start does that once the script is free.
 #[test]

@@ -243,6 +243,29 @@ fn an_app_found_here_can_be_managed_until_it_has_a_receipt() {
     assert!(app.receipts.is_empty() && app.unmanaged(&id).is_none());
 }
 
+/// "Use package managers on this computer" is off: no Manage, no "Also on
+/// this computer", and a plan downloads as before.
+#[test]
+fn with_package_managers_off_a_copy_found_here_is_not_offered() {
+    let (_home, mut app) = opened("present-off");
+    let id = ids(&app, 1).remove(0);
+    let here = rustyard_core::oxidize::Present {
+        id: id.clone(),
+        manager: Manager::Cargo,
+        package: id.clone(),
+    };
+    let _ = app.update(Message::Present(vec![here]));
+    assert!(app.unmanaged(&id).is_some());
+
+    let _ = app.update(Message::UsePackageManagers(false));
+
+    assert!(app.unmanaged(&id).is_none(), "Manage is still offered");
+    let app_entry = app.index.app(&id).unwrap().clone();
+    let plan = app.planner()(&app_entry);
+    assert!(!plan.is_ok_and(|p| p.adopts()), "it would manage the copy");
+    assert_eq!(app.update(Message::Scan).units(), 1, "only the programs are looked for");
+}
+
 #[test]
 fn starting_the_walkthrough_scans_again() {
     let (_home, mut app) = opened("walk-scan");

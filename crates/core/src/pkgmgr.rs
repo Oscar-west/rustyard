@@ -673,6 +673,57 @@ pub(crate) fn is_executable(p: &std::path::Path) -> bool {
 mod tests {
     use super::*;
 
+    /// Run by [`a_question_that_takes_too_long_is_given_up`] in a process of
+    /// its own: a manager that answers nothing for a long time.
+    #[test]
+    #[ignore = "a helper process"]
+    fn hangs() {
+        let Some(mark) = std::env::var_os("RUSTYARD_TEST_HANGS") else {
+            return;
+        };
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        std::fs::write(mark, "still running").unwrap();
+    }
+
+    fn hanging(mark: &std::path::Path) -> Command {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "pkgmgr::tests::hangs", "--ignored", "--nocapture"])
+            .env("RUSTYARD_TEST_HANGS", mark)
+            .stdin(std::process::Stdio::null());
+        cmd
+    }
+
+    /// A check is given up after its time, and what it started is ended.
+    #[test]
+    fn a_question_that_takes_too_long_is_given_up() {
+        let dir = crate::archive::tests::temp_dir("pkgmgr-hangs");
+        let mark = dir.join("mark");
+
+        let started = std::time::Instant::now();
+        let answer = answer_within(&mut hanging(&mark), std::time::Duration::from_millis(500));
+        let took = started.elapsed();
+        std::thread::sleep(std::time::Duration::from_secs(5));
+
+        let ran_on = mark.exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(answer, Err(TimedOut));
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+        assert!(!ran_on, "the process it started was not ended");
+    }
+
+    /// One that answers in time is read as before.
+    #[test]
+    fn a_question_answered_in_time_is_read() {
+        let dir = crate::archive::tests::temp_dir("pkgmgr-quick");
+        let mut quick = hanging(&dir.join("mark"));
+        quick.env_remove("RUSTYARD_TEST_HANGS");
+
+        let answer = answer_within(&mut quick, std::time::Duration::from_secs(60));
+
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(answer.unwrap().unwrap().contains("1 passed"));
+    }
+
     #[test]
     fn keys_round_trip() {
         for m in Manager::ALL {
