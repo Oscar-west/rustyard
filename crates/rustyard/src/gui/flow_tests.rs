@@ -264,6 +264,11 @@ fn with_package_managers_off_a_copy_found_here_is_not_offered() {
     let plan = app.planner()(&app_entry);
     assert!(!plan.is_ok_and(|p| p.adopts()), "it would manage the copy");
     assert_eq!(app.update(Message::Scan).units(), 1, "only the programs are looked for");
+    assert_eq!(
+        app.update(Message::UsePackageManagers(true)).units(),
+        1,
+        "turned on again, it asks the package managers"
+    );
 }
 
 #[test]

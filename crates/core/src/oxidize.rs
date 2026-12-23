@@ -327,6 +327,14 @@ mod tests {
         assert_eq!(on(&[(Manager::Cargo, "ripgrep"), (Manager::Winget, "Some.Id")]), [want]);
         // Scoop is not on this computer, and WinGet's package has another name.
         assert_eq!(on(&[(Manager::Scoop, "ripgrep"), (Manager::Winget, "ripgrep")]), []);
+        // A manager that gave no answer in time is named, and the next is asked.
+        let found = installed_with(&index.apps, &host, |m, pkgs| match m {
+            Manager::Winget => Err(TimedOut),
+            _ => Ok(pkgs.to_vec()),
+        });
+        assert_eq!(found.unanswered, [Manager::Winget]);
+        assert_eq!(found.present.len(), 1);
+        assert_eq!(found.present[0].manager, Manager::Cargo);
     }
 
     #[test]
