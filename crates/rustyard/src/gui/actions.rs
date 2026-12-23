@@ -328,7 +328,7 @@ impl Rustyard {
         move |app| {
             let receipt = installed.iter().find(|r| r.id == app.id());
             // It can be gone since the scan.
-            if let Some(here) = Self::found_here(&config, receipt, &present, app)
+            if let Some(here) = Self::copy_to_manage(&config, receipt, &present, app)
                 && here.manager.has_installed(&here.package)
             {
                 return install::adopt(app, here, &pulled).map_err(|e| dates::in_text(&e.to_string()));
@@ -340,7 +340,7 @@ impl Rustyard {
     /// The copy found here that the planner would manage, before its manager
     /// is asked again: none when Rustyard installed the app, or when the user
     /// does not let Rustyard use package managers.
-    pub(super) fn found_here<'a>(
+    pub(super) fn copy_to_manage<'a>(
         config: &Config,
         receipt: Option<&Receipt>,
         present: &'a [oxidize::Present],
