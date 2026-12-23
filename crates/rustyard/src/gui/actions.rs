@@ -313,11 +313,25 @@ impl Rustyard {
         move |app| {
             let receipt = installed.iter().find(|r| r.id == app.id());
             if let Some(here) = Self::copy_to_manage(&config, receipt, &present, app)
-                && here.manager.has_installed(&here.package)
+                && let Some(managed) =
+                    Self::manage_or_stop(app, here, here.manager.has_installed(&here.package), &pulled)
             {
-                return install::adopt(app, here, &pulled).map_err(|e| dates::in_text(&e.to_string()));
+                return managed;
             }
             install::plan_for(app, &host, &config, receipt, &pulled).map_err(|e| dates::in_text(&e.to_string()))
+        }
+    }
+
+    pub(super) fn manage_or_stop(
+        app: &App,
+        here: &oxidize::Present,
+        has: Result<bool, rustyard_core::pkgmgr::TimedOut>,
+        pulled: &[rustyard_core::policy::Block],
+    ) -> Option<Result<Plan, String>> {
+        match has {
+            Ok(true) => Some(install::adopt(app, here, pulled).map_err(|e| dates::in_text(&e.to_string()))),
+            Ok(false) => None,
+            Err(rustyard_core::pkgmgr::TimedOut) => Some(Err(install::no_answer(here.manager, &app.manifest.name))),
         }
     }
 

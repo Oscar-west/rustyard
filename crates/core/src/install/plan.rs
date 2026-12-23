@@ -369,6 +369,16 @@ fn package_plan(app: &App, host: &Host, offers: Offers) -> Option<Plan> {
 /// Decide how to install `app` on this machine; makes no changes. Refuses what
 /// maintainers pulled: `blocked` is the index's list.
 pub fn plan(app: &App, host: &Host, config: &Config, blocked: &[Block]) -> Result<Plan> {
+    plan_asking(app, host, config, blocked, &|m, pkg| m.has_installed(pkg))
+}
+
+/// Whether a manager has a package already, as [`Manager::has_installed`]
+/// answers it.
+pub type Asks<'a> = &'a dyn Fn(Manager, &str) -> std::result::Result<bool, TimedOut>;
+
+/// Like [`plan`], asking `ask` whether the manager it would install with has
+/// the app already, so that the caller can say that it waits.
+pub fn plan_asking(app: &App, host: &Host, config: &Config, blocked: &[Block], ask: Asks) -> Result<Plan> {
     if let Some(b) = blocked.iter().find(|b| b.app == app.id() && b.whole_app()) {
         return Err(pulled_error(&app.manifest.name, b));
     }
@@ -378,8 +388,31 @@ pub fn plan(app: &App, host: &Host, config: &Config, blocked: &[Block]) -> Resul
     {
         p.notes.push(test.note());
     }
-    let p = adopt_if_present(p, &|m, pkg| m.has_installed(pkg));
+    let p = adopting(p, ask)?;
     refuse_pulled(app, p, blocked)
+}
+
+pub(super) fn adopting(p: Plan, ask: Asks) -> Result<Plan> {
+    let Action::Package {
+        manager,
+        package,
+        job: PackageJob::Install,
+    } = &p.action
+    else {
+        return Ok(p);
+    };
+    let manager = *manager;
+    let have = ask(manager, package).map_err(|TimedOut| Error::new(no_answer(manager, &p.name)))?;
+    Ok(adopt_if_present(p, &|_, _| have))
+}
+
+/// Why nothing was installed or managed: `manager` gave no answer in time.
+pub fn no_answer(manager: Manager, name: &str) -> String {
+    format!(
+        "{} gave no answer within {} seconds when Rustyard asked whether it has {name}, so nothing was changed. Try again.",
+        manager.label(),
+        crate::pkgmgr::QUESTION_LIMIT.as_secs()
+    )
 }
 
 // EXTERNAL: a package manager told to install what it already has fails or upgrades it.
@@ -438,8 +471,20 @@ pub fn plan_for(
     installed: Option<&Receipt>,
     blocked: &[Block],
 ) -> Result<Plan> {
+    plan_for_asking(app, host, config, installed, blocked, &|m, pkg| m.has_installed(pkg))
+}
+
+/// Like [`plan_for`], asking as [`plan_asking`] does.
+pub fn plan_for_asking(
+    app: &App,
+    host: &Host,
+    config: &Config,
+    installed: Option<&Receipt>,
+    blocked: &[Block],
+    ask: Asks,
+) -> Result<Plan> {
     let Some(r) = installed else {
-        return plan(app, host, config, blocked);
+        return plan_asking(app, host, config, blocked, ask);
     };
     if let Method::Package {
         manager, package: pkg, ..

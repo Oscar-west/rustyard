@@ -1694,5 +1694,9 @@ fn a_package_install_says_what_it_asks_first() {
         "{}",
         said(&out)
     );
-    assert!(home.calls().contains(&"install --locked eza-crate".to_string()), "{:?}", home.calls());
+    assert!(
+        home.calls().contains(&"install --locked eza-crate".to_string()),
+        "{:?}",
+        home.calls()
+    );
 }

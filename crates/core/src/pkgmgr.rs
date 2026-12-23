@@ -180,23 +180,24 @@ impl Manager {
         }
     }
 
-    pub fn has_installed(self, pkg: &str) -> bool {
-        match self {
-            Manager::Winget => query("winget", &["list", "--exact", "--source", "winget", "--id", pkg]).is_some(),
-            Manager::Scoop => std::env::var_os("SCOOP")
-                .map(PathBuf::from)
-                .or_else(|| Some(dirs::home_dir()?.join("scoop")))
-                .is_some_and(|s| s.join("apps").join(pkg).exists()),
-            Manager::Homebrew => query("brew", &["list", "--formula", pkg]).is_some(),
-            Manager::HomebrewCask => query("brew", &["list", "--cask", pkg]).is_some(),
-            Manager::Flatpak => query("flatpak", &["info", pkg]).is_some(),
-            Manager::Apt => query("dpkg-query", &["-W", "-f=${Status}", pkg])
+    /// Whether this computer has `pkg` from this manager, or [`TimedOut`] when
+    /// the manager gave no answer within [`QUESTION_LIMIT`].
+    pub fn has_installed(self, pkg: &str) -> std::result::Result<bool, TimedOut> {
+        Ok(match self {
+            Manager::Winget => {
+                query_in_time("winget", &["list", "--exact", "--source", "winget", "--id", pkg])?.is_some()
+            }
+            Manager::Scoop => scoop_has(pkg),
+            Manager::Homebrew => query_in_time("brew", &["list", "--formula", pkg])?.is_some(),
+            Manager::HomebrewCask => query_in_time("brew", &["list", "--cask", pkg])?.is_some(),
+            Manager::Flatpak => query_in_time("flatpak", &["info", pkg])?.is_some(),
+            Manager::Apt => query_in_time("dpkg-query", &["-W", "-f=${Status}", pkg])?
                 .is_some_and(|status| status.ends_with(" ok installed")),
-            Manager::Dnf => query("rpm", &["-q", pkg]).is_some(),
-            Manager::Pacman => query("pacman", &["-Q", pkg]).is_some(),
-            Manager::CargoBinstall | Manager::Cargo => query("cargo", &["install", "--list"])
+            Manager::Dnf => query_in_time("rpm", &["-q", pkg])?.is_some(),
+            Manager::Pacman => query_in_time("pacman", &["-Q", pkg])?.is_some(),
+            Manager::CargoBinstall | Manager::Cargo => query_in_time("cargo", &["install", "--list"])?
                 .is_some_and(|list| list.lines().any(|l| l.split(" v").next() == Some(pkg))),
-        }
+        })
     }
 
     /// Those of `pkgs` that are already on this computer. Asks once for them
@@ -204,7 +205,7 @@ impl Manager {
     /// that gives no answer in time is [`TimedOut`].
     pub fn installed_of<'a>(self, pkgs: &[&'a str]) -> std::result::Result<Vec<&'a str>, TimedOut> {
         let (program, args): (&str, &[&str]) = match self {
-            Manager::Scoop => return Ok(pkgs.iter().copied().filter(|p| self.has_installed(p)).collect()),
+            Manager::Scoop => return Ok(pkgs.iter().copied().filter(|p| scoop_has(p)).collect()),
             Manager::Winget => ("winget", &["list", "--source", "winget", "--disable-interactivity"]),
             Manager::Homebrew => ("brew", &["list", "--formula", "--full-name"]),
             Manager::HomebrewCask => ("brew", &["list", "--cask", "--full-name"]),
@@ -215,10 +216,15 @@ impl Manager {
             Manager::CargoBinstall | Manager::Cargo => ("cargo", &["install", "--list"]),
         };
         let out = query_in_time(program, args)?.unwrap_or_default();
-        Ok(self.listed(&out, pkgs, |p| self.has_installed(p)))
+        self.listed(&out, pkgs, |p| self.has_installed(p))
     }
 
-    fn listed<'a>(self, out: &str, pkgs: &[&'a str], confirm: impl Fn(&str) -> bool) -> Vec<&'a str> {
+    fn listed<'a>(
+        self,
+        out: &str,
+        pkgs: &[&'a str],
+        confirm: impl Fn(&str) -> std::result::Result<bool, TimedOut>,
+    ) -> std::result::Result<Vec<&'a str>, TimedOut> {
         let have = self.parse_list(out);
         // EXTERNAL: WinGet can cut a long id to fit its table. The mark it ends with is
         // not always readable in the console's encoding.
@@ -228,10 +234,13 @@ impl Manager {
             .filter_map(|w| w.strip_suffix(['\u{2026}', '\u{fffd}']))
             .filter(|start| !start.is_empty())
             .collect();
-        pkgs.iter()
-            .copied()
-            .filter(|p| have.contains(p) || (cut.iter().any(|start| p.starts_with(start)) && confirm(p)))
-            .collect()
+        let mut found = Vec::new();
+        for p in pkgs.iter().copied() {
+            if have.contains(p) || (cut.iter().any(|start| p.starts_with(start)) && confirm(p)?) {
+                found.push(p);
+            }
+        }
+        Ok(found)
     }
 
     fn parse_list(self, out: &str) -> HashSet<&str> {
@@ -584,6 +593,13 @@ pub const QUESTION_LIMIT: Duration = Duration::from_secs(30);
 /// A manager gave no answer within [`QUESTION_LIMIT`], and was ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimedOut;
+
+fn scoop_has(pkg: &str) -> bool {
+    std::env::var_os("SCOOP")
+        .map(PathBuf::from)
+        .or_else(|| Some(dirs::home_dir()?.join("scoop")))
+        .is_some_and(|s| s.join("apps").join(pkg).exists())
+}
 
 fn query(program: &str, args: &[&str]) -> Option<String> {
     query_in_time(program, args).ok().flatten()

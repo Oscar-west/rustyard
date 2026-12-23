@@ -997,21 +997,32 @@ fn a_failed_test_here_is_a_note_and_nothing_more() {
 fn a_package_install_or_adoption_stops_when_its_manager_gives_no_answer() {
     let no_answer = || Err(crate::pkgmgr::TimedOut);
     for job in [PackageJob::Install, PackageJob::Adopt] {
-        let e = check_copy(job, "Tool", Manager::Winget, no_answer).unwrap_err().to_string();
+        let e = check_copy(job, "Tool", Manager::Winget, no_answer)
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("WinGet gave no answer"), "{job:?}: {e}");
         assert!(e.contains("nothing was changed"), "{job:?}: {e}");
         assert!(!e.contains("no longer installed"), "{job:?}: {e}");
     }
-    let e = check_copy(PackageJob::Install, "Tool", Manager::Winget, || Ok(true)).unwrap_err().to_string();
+    let e = check_copy(PackageJob::Install, "Tool", Manager::Winget, || Ok(true))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("already installed with WinGet"), "{e}");
     assert!(check_copy(PackageJob::Install, "Tool", Manager::Winget, || Ok(false)).is_ok());
-    let e = check_copy(PackageJob::Adopt, "Tool", Manager::Winget, || Ok(false)).unwrap_err().to_string();
+    let e = check_copy(PackageJob::Adopt, "Tool", Manager::Winget, || Ok(false))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("no longer installed"), "{e}");
     assert!(check_copy(PackageJob::Adopt, "Tool", Manager::Winget, || Ok(true)).is_ok());
-    assert!(check_copy(PackageJob::Update, "Tool", Manager::Winget, || -> std::result::Result<bool, _> {
-        panic!("an update does not ask")
-    })
-    .is_ok());
+    assert!(
+        check_copy(
+            PackageJob::Update,
+            "Tool",
+            Manager::Winget,
+            || -> std::result::Result<bool, _> { panic!("an update does not ask") }
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -1019,7 +1030,9 @@ fn a_plan_to_install_a_package_stops_when_its_manager_gives_no_answer() {
     let h = host(Os::Linux, &[Manager::Apt]);
     let planned = || plan_with(&packaged(&[]), &h, &with(Manager::Apt), ALL).unwrap();
 
-    let e = adopting(planned(), &|_, _| Err(crate::pkgmgr::TimedOut)).unwrap_err().to_string();
+    let e = adopting(planned(), &|_, _| Err(crate::pkgmgr::TimedOut))
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("APT gave no answer"), "{e}");
     assert!(e.contains("nothing was changed"), "{e}");
     assert_eq!(adopting(planned(), &|_, _| Ok(false)).unwrap(), planned());

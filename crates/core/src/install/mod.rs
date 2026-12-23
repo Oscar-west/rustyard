@@ -21,9 +21,11 @@ use launch::open_installer;
 pub(crate) use place::make_executable;
 use place::*;
 pub(crate) use plan::download_action;
-pub use plan::{Action, Check, Host, PackageJob, Plan, adopt, plan, plan_for};
+pub use plan::{
+    Action, Asks, Check, Host, PackageJob, Plan, adopt, no_answer, plan, plan_asking, plan_for, plan_for_asking,
+};
 #[cfg(test)]
-use plan::{adopt_if_present, plan_with};
+use plan::{adopt_if_present, adopting, plan_with};
 
 use crate::archive::{self, Extracted};
 use crate::assets::{self, Asset, Filter, Format, Resolution};
@@ -31,7 +33,7 @@ use crate::config::Config;
 use crate::manifest::{Kind, Source, url_file_name};
 use crate::oxidize::Present;
 use crate::paths::Paths;
-use crate::pkgmgr::{Manager, Task, which};
+use crate::pkgmgr::{Manager, Task, TimedOut, which};
 use crate::platform::{Os, Platform};
 use crate::policy::Block;
 use crate::receipts::{self, InstalledBy, Method, Receipt, Verification};
@@ -294,21 +296,11 @@ pub fn complete(
         Action::Package { manager, package, job } => {
             if let Some(task) = job.task() {
                 let cmd = manager.command(task, package)?;
-                if *job == PackageJob::Install && manager.has_installed(package) {
-                    bail!(
-                        "{0} is already installed with {1}, but not by Rustyard. Install it again in Rustyard to let Rustyard manage it.",
-                        plan.name,
-                        manager.label()
-                    );
-                }
+                check_copy(*job, &plan.name, *manager, || manager.has_installed(package))?;
                 progress(Progress::Run(cmd.display()));
                 cmd.run(interactive)?;
-            } else if !manager.has_installed(package) {
-                bail!(
-                    "{} is no longer installed with {}. Install it again in Rustyard.",
-                    plan.name,
-                    manager.label()
-                );
+            } else {
+                check_copy(*job, &plan.name, *manager, || manager.has_installed(package))?;
             }
             // EXTERNAL: a package manager can be behind the project's latest release.
             let version = manager.installed_version(package).unwrap_or(base.version.clone());
@@ -561,6 +553,29 @@ pub fn remove(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> 
     receipts::delete(paths, &r.id)?;
     settle(paths, &r.id);
     Ok(out)
+}
+
+fn check_copy(
+    job: PackageJob,
+    name: &str,
+    manager: Manager,
+    have: impl FnOnce() -> std::result::Result<bool, TimedOut>,
+) -> Result<()> {
+    let has = match job {
+        PackageJob::Update => return Ok(()),
+        PackageJob::Install | PackageJob::Adopt => have().map_err(|TimedOut| Error::new(no_answer(manager, name)))?,
+    };
+    match (job, has) {
+        (PackageJob::Install, true) => bail!(
+            "{name} is already installed with {0}, but not by Rustyard. Install it again in Rustyard to let Rustyard manage it.",
+            manager.label()
+        ),
+        (PackageJob::Adopt, false) => bail!(
+            "{name} is no longer installed with {}. Install it again in Rustyard.",
+            manager.label()
+        ),
+        _ => Ok(()),
+    }
 }
 
 fn installed_by(job: PackageJob, before: Option<&Receipt>) -> Option<InstalledBy> {

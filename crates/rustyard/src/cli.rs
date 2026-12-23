@@ -636,7 +636,22 @@ fn present_here(ctx: &Ctx, app: &registry::App) -> Option<oxidize::Present> {
 fn install_one(ctx: &Ctx, id: &str, yes: bool, adopt: bool, verb: &str, then: &str) -> Result<bool> {
     let app = ctx.app(id)?;
     let installed = receipts::load(&ctx.paths, app.id());
-    let mut plan = install::plan_for(app, &ctx.host, &ctx.config, installed.as_ref(), &ctx.index.blocked)?;
+    let ask = |m: Manager, pkg: &str| {
+        say!(
+            "Asking {} whether {} is installed already…",
+            m.label(),
+            app.manifest.name
+        );
+        m.has_installed(pkg)
+    };
+    let mut plan = install::plan_for_asking(
+        app,
+        &ctx.host,
+        &ctx.config,
+        installed.as_ref(),
+        &ctx.index.blocked,
+        &ask,
+    )?;
     if installed.is_none()
         && ctx.config.use_package_managers
         && matches!(plan.action, Action::Download { .. })

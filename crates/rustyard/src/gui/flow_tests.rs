@@ -460,5 +460,10 @@ fn managing_a_copy_stops_when_its_manager_gives_no_answer() {
     assert!(e.contains("Cargo gave no answer"), "{e}");
     assert!(!e.contains("no longer installed"), "{e}");
     assert!(Rustyard::manage_or_stop(&entry, &here, Ok(false), &[]).is_none());
-    assert!(Rustyard::manage_or_stop(&entry, &here, Ok(true), &[]).expect("it manages").unwrap().adopts());
+    assert!(
+        Rustyard::manage_or_stop(&entry, &here, Ok(true), &[])
+            .expect("it manages")
+            .unwrap()
+            .adopts()
+    );
 }
