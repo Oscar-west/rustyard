@@ -1677,3 +1677,22 @@ fn an_app_homebrew_removed_completely_is_reported_as_uninstalled() {
     let told = said(&out);
     assert!(told.contains("eza uninstalled") && !told.contains("--force"), "{told}");
 }
+
+#[test]
+fn a_package_install_says_what_it_asks_first() {
+    let home = Home::new("asks-before-package", "cargo");
+    home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_cargo_package());
+    home.add_stub("ls");
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        stdout(&out).contains("Asking Cargo whether eza is installed already"),
+        "{}",
+        said(&out)
+    );
+    assert!(home.calls().contains(&"install --locked eza-crate".to_string()), "{:?}", home.calls());
+}

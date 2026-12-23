@@ -867,7 +867,7 @@ mod tests {
         let asked = std::cell::RefCell::new(Vec::new());
         let confirm = |p: &str| {
             asked.borrow_mut().push(p.to_string());
-            p == "BurntSushi.ripgrep.MSVC"
+            Ok(p == "BurntSushi.ripgrep.MSVC")
         };
         let out = "Name     Id                 Version Source\n\
                    ------------------------------------------\n\
@@ -881,9 +881,10 @@ mod tests {
         ];
         assert_eq!(
             Manager::Winget.listed(out, &pkgs, confirm),
-            ["BurntSushi.ripgrep.MSVC", "Zed.Zed"]
+            Ok(vec!["BurntSushi.ripgrep.MSVC", "Zed.Zed"])
         );
         assert_eq!(*asked.borrow(), ["BurntSushi.ripgrep.MSVC", "BurntSushi.ripgrep.GNU"]);
+        assert_eq!(Manager::Winget.listed(out, &pkgs, |_| Err(TimedOut)), Err(TimedOut));
     }
 
     #[test]

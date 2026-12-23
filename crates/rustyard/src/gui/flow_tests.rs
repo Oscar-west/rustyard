@@ -443,3 +443,22 @@ fn a_question_waits_until_the_progress_window_is_closed() {
     let _ = app.update(Message::HideRun);
     assert_eq!(asked(&app), Some(two[1].as_str()));
 }
+
+#[test]
+fn managing_a_copy_stops_when_its_manager_gives_no_answer() {
+    let (_home, app) = opened("present-no-answer");
+    let id = ids(&app, 1).remove(0);
+    let entry = app.index.app(&id).unwrap().clone();
+    let here = rustyard_core::oxidize::Present {
+        id: id.clone(),
+        manager: Manager::Cargo,
+        package: id.clone(),
+    };
+
+    let stopped = Rustyard::manage_or_stop(&entry, &here, Err(rustyard_core::pkgmgr::TimedOut), &[]);
+    let e = stopped.expect("it stops").unwrap_err();
+    assert!(e.contains("Cargo gave no answer"), "{e}");
+    assert!(!e.contains("no longer installed"), "{e}");
+    assert!(Rustyard::manage_or_stop(&entry, &here, Ok(false), &[]).is_none());
+    assert!(Rustyard::manage_or_stop(&entry, &here, Ok(true), &[]).expect("it manages").unwrap().adopts());
+}
